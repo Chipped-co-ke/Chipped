@@ -37,30 +37,30 @@ function writeStore(key, val) {
 }
 
 function getTheme() {
-  const saved = readStore("chipped_theme", "dark");
-  return saved === "light" ? "light" : "dark";
+  const saved = readStore("chipped_theme", "");
+  if (saved === "light" || saved === "dark") return saved;
+  return window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
-function applyTheme(theme) {
-  const normalized = theme === "light" ? "light" : "dark";
-  document.documentElement.setAttribute("data-theme", normalized);
-  writeStore("chipped_theme", normalized);
-  const btn = document.getElementById("themeToggleBtn");
-  if (btn) {
-    const isLight = normalized === "light";
-    btn.textContent = isLight ? "Dark mode" : "Light mode";
-    btn.setAttribute("aria-pressed", String(isLight));
-  }
+function applyTheme(theme, persist = false) {
+  const t = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", t);
+  if (persist) writeStore("chipped_theme", t);
+  const fab = document.getElementById("themeFab");
+  if (fab) fab.setAttribute("aria-label", t === "light" ? "Switch to dark mode" : "Switch to light mode");
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", t === "light" ? "#f7f8fa" : "#010102");
 }
 
 function toggleTheme() {
-  applyTheme(getTheme() === "dark" ? "light" : "dark");
+  applyTheme(getTheme() === "dark" ? "light" : "dark", true);
 }
 
 const state = {
   view: "hub",
   teamId: readStore("chipped_team_id", ""),
   transferMode: "combined",
+  priceMoverMode: "risers",
   activeLeagueId: null,
   dashboard: null,
   playersPool: [],
@@ -73,10 +73,16 @@ const state = {
   deadline: "",
   priceKes: 20,
   isPro: false,
+  freeMode: false,
   confirmNotice: "",
   pollTimer: null,
   countdownTimer: null,
+  lastScrollY: 0,
 };
+
+function isGatingOff() {
+  return Boolean(state.isPro || state.freeMode);
+}
 
 function esc(v) {
   return String(v ?? "")
@@ -86,16 +92,17 @@ function esc(v) {
     .replaceAll('"', "&quot;");
 }
 
-function fdrStyle(fdr) {
-  const n = Number(fdr || 3);
-  if (n <= 1) return "background:#27a644;color:#ffffff;";
-  if (n === 2) return "background:#1e7e34;color:#ffffff;";
-  if (n === 3) return "background:var(--surface-3);color:var(--ink-muted);border:1px solid var(--hairline-strong);";
-  if (n === 4) return "background:#5e6ad2;color:#ffffff;";
-  return "background:#3e3e44;color:#f7f8f8;";
+function lockIconSvg() {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
 }
 
-function renderKitSvg(clubCode, isGkp = false) {
+function renderKitSvg(clubCode, isGkp = false, isLocked = false) {
+  if (isLocked) {
+    return `<svg viewBox="0 0 62 54" class="kit-svg" aria-hidden="true">
+      <polygon points="16,14 46,14 56,24 50,31 44,25 44,50 18,50 18,25 12,31 6,24" fill="var(--surface-3)" stroke="var(--hairline-strong)" stroke-width="2"/>
+    </svg>`;
+  }
+
   const code = String(clubCode || "UNK").toUpperCase();
   const kit = isGkp
     ? { primary: "#5e6ad2", secondary: "#f7f8f8", pattern: "solid" }
@@ -120,35 +127,60 @@ function renderKitSvg(clubCode, isGkp = false) {
 function renderPlayerCard(p, opts = {}) {
   if (!p) return "";
   const isLocked = Boolean(p.locked || p.name === "PRO PICK" || p.name === "PRO BENCH");
-  const isCap = !isLocked && Boolean(p.is_captain || opts.isCaptain);
-  const isVice = !isLocked && Boolean(p.is_vice_captain || opts.isVice);
-  const isBlank = p.opp === "TBD";
+  if (isLocked && isGatingOff()) return "";
+
+  if (isLocked) {
+    return `<button type="button" class="pitch-card locked" onclick="openPayModal()" aria-label="Unlock Pro pick">
+      <span class="kit-wrap">
+        ${renderKitSvg("", false, true)}
+        <span class="kit-lock-badge">${lockIconSvg()}</span>
+      </span>
+      <span class="p-name">Pro</span>
+    </button>`;
+  }
+
+  const isCap = Boolean(p.is_captain || opts.isCaptain);
+  const isVice = Boolean(p.is_vice_captain || opts.isVice);
+  const isBlank = !p.opp || p.opp === "TBD" || p.opp === "BLANK";
   const chance = Number(p.chance ?? 100);
-  const dotClass = isBlank ? "dot-blank" : chance < 55 ? "dot-red" : chance < 85 ? "dot-amber" : "dot-ok";
-  const badgeHtml = isCap
+  const fdrNum = Math.min(5, Math.max(1, Number(p.fdr ?? 3)));
+
+  const fdrMark = opts.subIndex
+    ? `<span class="fdr-mark fdr-3">${esc(opts.subIndex)}</span>`
+    : isBlank
+      ? `<span class="fdr-mark fdr-blank">-</span>`
+      : `<span class="fdr-mark fdr-${fdrNum}">${esc(fdrNum)}</span>`;
+
+  const armbandHtml = isCap
     ? `<span class="armband-mark cap" title="Captain (2x)">C</span>`
     : isVice
       ? `<span class="armband-mark vc" title="Vice-Captain">V</span>`
-      : `<span class="fit-dot ${dotClass}" title="${esc(p.news || `Fitness ${chance}%`)}"></span>`;
+      : "";
 
-  const fdrNum = Number(p.fdr ?? 3);
-  const fdrMark = isBlank
-    ? `<span class="fdr-mark" style="background:var(--surface-3);color:var(--ink-subtle);border:1px solid var(--hairline);">Blank</span>`
-    : `<span class="fdr-mark" style="${fdrStyle(fdrNum)}">FDR ${esc(fdrNum)}</span>`;
+  const dotHtml = chance < 85
+    ? `<span class="fit-dot ${chance < 55 ? "dot-red" : "dot-amber"}"></span>`
+    : "";
 
-  return `<div class="pitch-card ${isLocked ? "locked" : ""}" ${isLocked ? 'onclick="openPayModal()" style="cursor:pointer;"' : ""}>
-    <div class="pitch-card-top">
-      <span class="pos-label">${esc(p.pos || "MID")}</span>
-      ${badgeHtml}
-    </div>
-    ${renderKitSvg(p.team, p.pos === "GKP")}
-    <div class="p-name">${isLocked ? "Pro pick" : esc(p.name || "Player")}</div>
-    <div class="p-meta">${esc(p.team || "UNK")} · ${isLocked ? "Locked" : esc(p.opp || "TBD")}</div>
-    <div class="p-foot">
+  const tipParts = [
+    `${p.name || "Player"} (${p.team || ""} · ${p.pos || ""})`,
+    `vs ${p.opp || "Blank"} (FDR ${isBlank ? "-" : fdrNum})`,
+    `${p.xpts ?? 0} xPts`,
+  ];
+  if (p.cost != null || p.price != null) tipParts.push(`£${p.cost ?? p.price}m`);
+  if (p.ownership != null || p.selected_by != null) tipParts.push(`${p.ownership ?? p.selected_by}% owned`);
+  if (chance < 100 || p.news) tipParts.push(p.news || `Fitness ${chance}%`);
+
+  return `<button type="button" class="pitch-card" title="${esc(tipParts.join(" · "))}">
+    <span class="kit-wrap">
+      ${renderKitSvg(p.team, p.pos === "GKP", false)}
       ${fdrMark}
-      <span class="xpts-val">${esc(p.xpts ?? 0)} xPts</span>
-    </div>
-  </div>`;
+      ${armbandHtml}
+      ${dotHtml}
+    </span>
+    <span class="p-name">${esc(p.name || "Player")}</span>
+    <span class="xpts-pill num">${esc(p.xpts ?? 0)}<span class="xpts-unit"> xPts</span></span>
+    <span class="p-meta">${esc(p.team || "")} · ${esc(p.opp || "Blank")}</span>
+  </button>`;
 }
 
 function renderPitchBlock(starters, bench, capId, vcId) {
@@ -161,7 +193,11 @@ function renderPitchBlock(starters, bench, capId, vcId) {
   const formation = `${defs.length || 3}-${mids.length || 4}-${fwds.length || 3}`;
 
   const makeRow = (arr) =>
-    `<div class="pitch-row">${arr.map((p) => renderPlayerCard(p, { isCaptain: p.id === capId, isVice: p.id === vcId })).join("")}</div>`;
+    `<div class="pitch-row" style="--n:${Math.max(1, arr.length)}">${arr.map((p) => renderPlayerCard(p, { isCaptain: p.id === capId, isVice: p.id === vcId })).join("")}</div>`;
+
+  const visibleBench = isGatingOff()
+    ? safeBench.filter((p) => !p.locked && p.name !== "PRO PICK" && p.name !== "PRO BENCH")
+    : safeBench;
 
   return `<div>
     <div class="section-header">
@@ -175,17 +211,18 @@ function renderPitchBlock(starters, bench, capId, vcId) {
       ${makeRow(fwds)}
     </div>
     <div class="bench-strip">
-      <div class="bench-heading">Substitutes bench</div>
-      <div class="pitch-row">
-        ${safeBench.map((p) => renderPlayerCard(p)).join("")}
+      <div class="bench-heading">Bench</div>
+      <div class="pitch-row" style="--n:${Math.max(1, visibleBench.length)}">
+        ${visibleBench.map((p, idx) => renderPlayerCard(p, { subIndex: idx + 1 })).join("")}
       </div>
     </div>
     <div class="legend-bar">
       <span><strong class="armband-mark cap">C</strong> Captain (2x)</span>
-      <span><strong class="armband-mark vc">V</strong> Vice-Captain</span>
-      <span><i class="fdr-dot" style="background:#27a644"></i>FDR 1-2 Easy</span>
-      <span><i class="fdr-dot" style="background:#34343a"></i>FDR 3 Neutral</span>
-      <span><i class="fdr-dot" style="background:#5e6ad2"></i>FDR 4-5 Hard</span>
+      <span><strong class="armband-mark vc">V</strong> Vice</span>
+      <span><i class="fdr-dot fdr-1"></i>Easy 1–2</span>
+      <span><i class="fdr-dot fdr-3"></i>Neutral 3</span>
+      <span><i class="fdr-dot fdr-4"></i>Hard 4</span>
+      <span><i class="fdr-dot fdr-5"></i>Very hard 5</span>
       <span><i class="fit-dot dot-amber"></i>Doubt</span>
       <span><i class="fit-dot dot-red"></i>Flagged</span>
     </div>
@@ -193,30 +230,29 @@ function renderPitchBlock(starters, bench, capId, vcId) {
 }
 
 function renderProBanner() {
-  if (state.isPro && state.confirmNotice) {
-    return `<div class="notice-strip" role="status">
-      <p><strong>Pro unlocked:</strong> ${esc(state.confirmNotice)}</p>
-      <button type="button" class="text-action" onclick="clearConfirmNotice()">Dismiss</button>
-    </div>`;
+  if (isGatingOff()) {
+    if (state.isPro && state.confirmNotice) {
+      return `<div class="notice-strip" role="status">
+        <p><strong>Pro unlocked:</strong> ${esc(state.confirmNotice)}</p>
+        <button type="button" class="text-action" onclick="clearConfirmNotice()">Dismiss</button>
+      </div>`;
+    }
+    return "";
   }
 
-  if (!state.isPro) {
-    return `<div class="notice-strip">
-      <p>Unlock full Gameweek ${esc(state.gw ?? "")} Best XI picks, captain rankings, differentials, and Rate My Team transfer plans for <strong>KES ${esc(state.priceKes)}</strong>.</p>
-      <div class="notice-actions">
-        <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>
-      </div>
-    </div>`;
-  }
-
-  return "";
+  return `<div class="notice-strip">
+    <p>Unlock Gameweek ${esc(state.gw ?? "")} picks · <strong>KES ${esc(state.priceKes)}</strong></p>
+    <div class="notice-actions">
+      <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>
+    </div>
+  </div>`;
 }
 
-function renderProFeatureLock(featureName) {
-  if (state.isPro) return "";
-  return `<div class="lock-inline">
-    <span class="body-muted">Unlock Gameweek ${esc(state.gw ?? "")} Pro (KES ${esc(state.priceKes)}) to view full ${esc(featureName)}.</span>
-    <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>
+function renderProFeatureLock() {
+  if (isGatingOff()) return "";
+  return `<div class="lock-row">
+    <span class="lock-row-label">${lockIconSvg()}<span>Full list in Pro</span></span>
+    <button type="button" class="text-action" onclick="openPayModal()">Unlock</button>
   </div>`;
 }
 
@@ -255,6 +291,20 @@ function authQuery() {
   return qs ? `?${qs}` : "";
 }
 
+function updateNavScrollMask() {
+  const nav = document.getElementById("navLinks");
+  if (!nav) return;
+  const maxScroll = nav.scrollWidth - nav.clientWidth;
+  if (maxScroll <= 2) {
+    nav.classList.add("no-overflow");
+    nav.classList.remove("at-end", "scrolled-start");
+    return;
+  }
+  nav.classList.remove("no-overflow");
+  nav.classList.toggle("scrolled-start", nav.scrollLeft > 6);
+  nav.classList.toggle("at-end", nav.scrollLeft >= maxScroll - 4);
+}
+
 function syncChrome() {
   applyTheme(getTheme());
   const gwBadge = document.getElementById("topGwBadge");
@@ -267,18 +317,14 @@ function syncChrome() {
 
   const navActions = document.getElementById("navActions");
   if (navActions) {
-    const isLight = getTheme() === "light";
-    const themeLabel = isLight ? "Dark mode" : "Light mode";
-    if (state.isPro) {
-      navActions.innerHTML = `
-        <button type="button" class="text-action" id="themeToggleBtn" aria-pressed="${String(isLight)}" onclick="toggleTheme()">${themeLabel}</button>
-        <span class="pro-active-label num">Pro active${state.phone ? ` · +${esc(state.phone)}` : ""}</span>
-      `;
+    if (state.freeMode && !state.isPro) {
+      navActions.innerHTML = `<span class="status-chip-free">Free this week</span>`;
+    } else if (state.isPro) {
+      navActions.innerHTML = `<span class="pro-active-label num">Pro active${state.phone ? ` · +${esc(state.phone)}` : ""}</span>`;
     } else {
       navActions.innerHTML = `
-        <button type="button" class="text-action" id="themeToggleBtn" aria-pressed="${String(isLight)}" onclick="toggleTheme()">${themeLabel}</button>
         <button type="button" class="text-action" onclick="openRestoreModal()">Paid number</button>
-        <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>
+        <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock<span class="unlock-kes-suffix"> · KES ${esc(state.priceKes)}</span></button>
       `;
     }
   }
@@ -287,9 +333,17 @@ function syncChrome() {
     const target = link.getAttribute("data-route");
     const isActive = target === state.view;
     link.classList.toggle("active", isActive);
-    if (isActive) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+    if (isActive) {
+      link.setAttribute("aria-current", "page");
+      try {
+        link.scrollIntoView({ inline: "center", block: "nearest" });
+      } catch (_) {}
+    } else {
+      link.removeAttribute("aria-current");
+    }
   });
+
+  updateNavScrollMask();
 }
 
 function normalizeDashboardPayload(raw) {
@@ -324,6 +378,7 @@ async function loadDashboard() {
   state.deadline = data.deadline ?? state.deadline;
   state.priceKes = Number(data.price_kes || 20);
   state.isPro = Boolean(data.is_pro);
+  state.freeMode = Boolean(data.free_mode || data.is_free);
   syncChrome();
   return state.dashboard;
 }
@@ -364,24 +419,84 @@ async function loadChangelog() {
   }
 }
 
-function renderPlayerTable(rows, emptyMsg = "No players match.") {
-  const list = Array.isArray(rows) ? rows.filter(Boolean) : [];
+function revealTableRows(btn) {
+  const wrap = btn?.previousElementSibling;
+  if (!wrap) return;
+  wrap.querySelectorAll("tr.row-extra").forEach((tr) => tr.removeAttribute("hidden"));
+  btn.remove();
+}
+
+function renderPlayerTable(rows, emptyMsg = "No players match.", limit = 5) {
+  let list = Array.isArray(rows) ? rows.filter(Boolean) : [];
+  if (isGatingOff()) {
+    list = list.filter((p) => !p.locked && p.name !== "PRO PICK");
+  }
   if (!list.length) return `<p class="body-muted">${esc(emptyMsg)}</p>`;
-  return `<div class="table-wrap"><table class="data-table">
-    <thead><tr><th>Player</th><th>Club</th><th>Pos</th><th>Price</th><th>Owned</th><th>Next fixture</th><th>xPts</th></tr></thead>
-    <tbody>${list.map((p) => {
-      const isLocked = Boolean(p.locked || p.name === "PRO PICK");
-      return `<tr ${isLocked ? 'onclick="openPayModal()" style="cursor:pointer;"' : ""}>
-        <td><strong>${isLocked ? "Pro pick" : esc(p.name)}</strong></td>
-        <td>${esc(p.team)}</td>
-        <td>${esc(p.pos)}</td>
-        <td class="num">£${esc(p.cost ?? p.price ?? 0)}m</td>
-        <td class="num">${esc(p.ownership ?? p.selected_by ?? 0)}%</td>
-        <td>${esc(p.opp || "TBD")}</td>
-        <td class="num"><strong class="xpts-val">${esc(p.xpts ?? 0)}</strong></td>
+
+  const hasMore = limit > 0 && list.length > limit;
+  const rowsHtml = list.map((p, idx) => {
+    const isLocked = Boolean(p.locked || p.name === "PRO PICK");
+    const extraAttr = hasMore && idx >= limit ? ` class="row-extra" hidden` : "";
+    const subParts = [p.team, p.pos, p.opp ? `vs ${p.opp}` : ""].filter(Boolean).join(" · ");
+
+    if (isLocked) {
+      return `<tr${extraAttr} onclick="openPayModal()" style="cursor:pointer;">
+        <td><span class="locked-cell-label">${lockIconSvg()}<span>Pro pick</span></span></td>
+        <td class="col-club">-</td>
+        <td class="col-pos">-</td>
+        <td class="num">-</td>
+        <td class="num">-</td>
+        <td class="col-opp">-</td>
+        <td class="num">-</td>
       </tr>`;
-    }).join("")}</tbody>
-  </table></div>`;
+    }
+
+    return `<tr${extraAttr}>
+      <td>
+        <span class="p-name-cell">${esc(p.name)}</span>
+        <span class="p-sub">${esc(subParts)}</span>
+      </td>
+      <td class="col-club">${esc(p.team)}</td>
+      <td class="col-pos">${esc(p.pos)}</td>
+      <td class="num">£${esc(p.cost ?? p.price ?? 0)}m</td>
+      <td class="num">${esc(p.ownership ?? p.selected_by ?? 0)}%</td>
+      <td class="col-opp">${esc(p.opp || "TBD")}</td>
+      <td class="num"><strong class="xpts-val">${esc(p.xpts ?? 0)}</strong></td>
+    </tr>`;
+  }).join("");
+
+  const showMoreBtn = hasMore
+    ? `<button type="button" class="btn btn-secondary table-show-more" onclick="revealTableRows(this)">Show all ${esc(list.length)}</button>`
+    : "";
+
+  return `<div class="table-wrap"><table class="data-table">
+    <thead><tr>
+      <th>Player</th>
+      <th class="col-club">Club</th>
+      <th class="col-pos">Pos</th>
+      <th class="num">Price</th>
+      <th class="num">Own%</th>
+      <th class="col-opp">Next fixture</th>
+      <th class="num">xPts</th>
+    </tr></thead>
+    <tbody>${rowsHtml}</tbody>
+  </table></div>${showMoreBtn}`;
+}
+
+function filterPriceMovers(rows, mode) {
+  const list = Array.isArray(rows) ? rows.filter(Boolean) : [];
+  if (!list.length) return [];
+  const filtered = list.filter((p) => {
+    const delta = Number(p.cost_change_event ?? p.price_change ?? p.net_change ?? 0);
+    if (delta === 0) return true;
+    return mode === "fallers" ? delta < 0 : delta > 0;
+  });
+  return filtered.length ? filtered : list;
+}
+
+function setPriceMoverMode(mode) {
+  state.priceMoverMode = mode === "fallers" ? "fallers" : "risers";
+  renderView(state.view, false);
 }
 
 function renderMyTeamHtml(mt) {
@@ -420,11 +535,11 @@ function renderMyTeamHtml(mt) {
 
   const leaguesHtml = leagues.length
     ? `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>League</th><th>Your rank</th><th>Standings</th></tr></thead>
+        <thead><tr><th>League</th><th class="num">Your rank</th><th class="num">Standings</th></tr></thead>
         <tbody>${leagues.map((lg) => `<tr>
-          <td><strong>${esc(lg.name)}</strong></td>
+          <td><span class="p-name-cell">${esc(lg.name)}</span></td>
           <td class="num">#${esc(lg.rank ?? "-")}</td>
-          <td><button type="button" class="text-action" onclick="inspectLeague(${Number(lg.id)})">View table</button></td>
+          <td class="num"><button type="button" class="text-action" onclick="inspectLeague(${Number(lg.id)})">View table</button></td>
         </tr>`).join("")}</tbody>
       </table></div>`
     : `<p class="body-muted">No classic mini-leagues returned for this team.</p>`;
@@ -465,7 +580,7 @@ function renderMyTeamHtml(mt) {
       </div>
     </div>
     ${transferHtml}
-    ${renderProFeatureLock("multi-transfer plans")}
+    ${renderProFeatureLock()}
   </section>
 
   <section class="section-block">
@@ -550,9 +665,9 @@ async function inspectLeague(leagueId) {
     const res = await fetch(`/api/league/${leagueId}${qs}`, { cache: "no-store" });
     const data = await res.json();
     if (!res.ok || data.ok === false) {
-      box.innerHTML = `<div class="lock-inline">
-        <span class="body-muted">${esc(data.detail || data.error || "Unlock Pro to view full league standings.")}</span>
-        <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>
+      box.innerHTML = `<div class="lock-row">
+        <span class="lock-row-label">${lockIconSvg()}<span>Full list in Pro</span></span>
+        <button type="button" class="text-action" onclick="openPayModal()">Unlock</button>
       </div>`;
       return;
     }
@@ -560,11 +675,14 @@ async function inspectLeague(leagueId) {
     box.innerHTML = `<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--hairline);">
       <h3 style="margin-bottom:10px;">${esc(data.name)}</h3>
       <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Rank</th><th>Team</th><th>Manager</th><th>GW pts</th><th>Total</th></tr></thead>
+        <thead><tr><th class="num">Rank</th><th>Team</th><th class="col-club">Manager</th><th class="num">GW pts</th><th class="num">Total</th></tr></thead>
         <tbody>${rows.map((r) => `<tr>
           <td class="num">${esc(r.rank)}</td>
-          <td><strong>${esc(r.team_name)}</strong></td>
-          <td>${esc(r.manager)}</td>
+          <td>
+            <span class="p-name-cell">${esc(r.team_name)}</span>
+            <span class="p-sub">${esc(r.manager)}</span>
+          </td>
+          <td class="col-club">${esc(r.manager)}</td>
           <td class="num">${esc(r.event_total)}</td>
           <td class="num">${esc(r.total)}</td>
         </tr>`).join("")}</tbody>
@@ -621,7 +739,12 @@ async function renderView(viewName, push = true) {
   const sq = dash.squad || {};
   const capId = sq.captain?.id;
   const vcId = sq.vice_captain?.id;
-  const bannerHtml = renderProBanner();
+  const bannerHtml = state.view === "hub" ? renderProBanner() : "";
+  const priceMoversFiltered = filterPriceMovers(dash.price_movers || [], state.priceMoverMode);
+  const priceTabsHtml = `<div class="segmented-control" role="tablist" aria-label="Price movers direction">
+    <button type="button" role="tab" class="seg-tab" aria-selected="${state.priceMoverMode === "risers"}" onclick="setPriceMoverMode('risers')">Risers</button>
+    <button type="button" role="tab" class="seg-tab" aria-selected="${state.priceMoverMode === "fallers"}" onclick="setPriceMoverMode('fallers')">Fallers</button>
+  </div>`;
 
   if (state.view === "hub") {
     main.innerHTML = `
@@ -659,7 +782,7 @@ async function renderView(viewName, push = true) {
 
       <section class="section-block">
         ${renderPitchBlock(sq.starters || [], sq.bench || [], capId, vcId)}
-        ${renderProFeatureLock("Optimal best XI and bench")}
+        ${renderProFeatureLock()}
       </section>
 
       <div class="two-col">
@@ -668,15 +791,15 @@ async function renderView(viewName, push = true) {
             <h2>Low-ownership differentials</h2>
             <span class="meta-inline">Under 8% owned</span>
           </div>
-          ${renderPlayerTable(dash.differentials || [])}
-          ${renderProFeatureLock("differentials")}
+          ${renderPlayerTable(dash.differentials || [], "No differentials match.", 5)}
+          ${renderProFeatureLock()}
         </section>
         <section class="section-block">
           <div class="section-header">
             <h2>Best value per million</h2>
             <span class="meta-inline">xPts / £m</span>
           </div>
-          ${renderPlayerTable(dash.value_picks || [])}
+          ${renderPlayerTable(dash.value_picks || [], "No value picks match.", 5)}
         </section>
       </div>
 
@@ -686,52 +809,62 @@ async function renderView(viewName, push = true) {
             <h2>Most transferred in</h2>
             <span class="meta-inline">GW ${esc(dash.gw ?? "--")}</span>
           </div>
-          ${renderPlayerTable(dash.trending_in || [])}
+          ${renderPlayerTable(dash.trending_in || [], "No transfers match.", 5)}
         </section>
         <section class="section-block">
           <div class="section-header">
             <h2>Gameweek price movers</h2>
-            <span class="meta-inline">Net change</span>
+            ${priceTabsHtml}
           </div>
-          ${renderPlayerTable(dash.price_movers || [])}
+          ${renderPlayerTable(priceMoversFiltered, "No price movers match.", 5)}
         </section>
       </div>
     `;
     startCountdown(dash.deadline);
   } else if (state.view === "squad") {
-    main.innerHTML = `${bannerHtml}<section class="section-block">${renderPitchBlock(sq.starters || [], sq.bench || [], capId, vcId)}${renderProFeatureLock("Optimal best XI")}</section>`;
+    main.innerHTML = `<section class="section-block">${renderPitchBlock(sq.starters || [], sq.bench || [], capId, vcId)}${renderProFeatureLock()}</section>`;
   } else if (state.view === "captains") {
-    main.innerHTML = `${bannerHtml}<section class="section-block"><div class="section-header"><h2>Top Gameweek captain picks</h2><span class="meta-inline">2x expected points</span></div>${renderPlayerTable(dash.captain_picks || [])}${renderProFeatureLock("captain rankings")}</section>`;
+    main.innerHTML = `<section class="section-block"><div class="section-header"><h2>Top Gameweek captain picks</h2><span class="meta-inline">2x expected points</span></div>${renderPlayerTable(dash.captain_picks || [], "No captains match.", 5)}${renderProFeatureLock()}</section>`;
   } else if (state.view === "prices") {
-    main.innerHTML = `${bannerHtml}<section class="section-block"><div class="section-header"><h2>Gameweek price risers and fallers</h2></div>${renderPlayerTable(dash.price_movers || [])}</section>`;
+    main.innerHTML = `<section class="section-block"><div class="section-header"><h2>Gameweek price movers</h2>${priceTabsHtml}</div>${renderPlayerTable(priceMoversFiltered, "No price movers match.", 5)}</section>`;
   } else if (state.view === "players") {
     const pool = await loadPlayersPool();
     const list = pool.length ? pool : (Array.isArray(dash.public_top) ? dash.public_top : []);
-    main.innerHTML = `${bannerHtml}<section class="section-block"><div class="section-header"><h2>Projected xPts player rankings</h2><span class="meta-inline num">${esc(list.length)} shown</span></div>${renderPlayerTable(list)}${renderProFeatureLock("full 80-player rankings")}</section>`;
+    main.innerHTML = `<section class="section-block"><div class="section-header"><h2>Projected xPts player rankings</h2><span class="meta-inline num">${esc(list.length)} shown</span></div>${renderPlayerTable(list, "No players match.", 5)}${renderProFeatureLock()}</section>`;
   } else if (state.view === "scout") {
-    main.innerHTML = `${bannerHtml}<div class="two-col">
-      <section class="section-block"><div class="section-header"><h2>Low-ownership differentials</h2><span class="meta-inline">&lt;8% owned</span></div>${renderPlayerTable(dash.differentials || [])}${renderProFeatureLock("differentials")}</section>
-      <section class="section-block"><div class="section-header"><h2>Best budget value picks</h2><span class="meta-inline">xPts / £m</span></div>${renderPlayerTable(dash.value_picks || [])}</section>
+    main.innerHTML = `<div class="two-col">
+      <section class="section-block"><div class="section-header"><h2>Low-ownership differentials</h2><span class="meta-inline">&lt;8% owned</span></div>${renderPlayerTable(dash.differentials || [], "No differentials match.", 5)}${renderProFeatureLock()}</section>
+      <section class="section-block"><div class="section-header"><h2>Best budget value picks</h2><span class="meta-inline">xPts / £m</span></div>${renderPlayerTable(dash.value_picks || [], "No value picks match.", 5)}</section>
     </div>`;
   } else if (state.view === "fixtures") {
     const fxList = Array.isArray(dash.fixtures) ? dash.fixtures : [];
     const teamsMap = dash.teams || {};
-    const fxRows = fxList.map((f) => {
+    const hasMoreFx = fxList.length > 5;
+    const fxRows = fxList.map((f, idx) => {
       const homeLabel = f.home_name || f.home || teamsMap[f.team_h]?.name || teamsMap[f.team_h]?.short_name || f.team_h;
       const awayLabel = f.away_name || f.away || teamsMap[f.team_a]?.name || teamsMap[f.team_a]?.short_name || f.team_a;
-      return `<tr>
-        <td class="num">GW ${esc(f.event ?? dash.gw ?? "")}</td>
-        <td><strong>${esc(homeLabel)}</strong></td>
-        <td><strong>${esc(awayLabel)}</strong></td>
-        <td class="num">${esc(f.home_fdr ?? f.team_h_difficulty ?? 3)} / ${esc(f.away_fdr ?? f.team_a_difficulty ?? 3)}</td>
+      const hFdr = Math.min(5, Math.max(1, Number(f.home_fdr ?? f.team_h_difficulty ?? 3)));
+      const aFdr = Math.min(5, Math.max(1, Number(f.away_fdr ?? f.team_a_difficulty ?? 3)));
+      const extraAttr = hasMoreFx && idx >= 5 ? ` class="row-extra" hidden` : "";
+      return `<tr${extraAttr}>
+        <td>
+          <span class="p-name-cell">${esc(homeLabel)} vs ${esc(awayLabel)}</span>
+          <span class="p-sub">GW ${esc(f.event ?? dash.gw ?? "")}</span>
+        </td>
+        <td class="col-club">GW ${esc(f.event ?? dash.gw ?? "")}</td>
+        <td class="num"><span class="fdr-mark fdr-${hFdr}">${esc(hFdr)}</span> / <span class="fdr-mark fdr-${aFdr}">${esc(aFdr)}</span></td>
       </tr>`;
     }).join("");
-    main.innerHTML = `${bannerHtml}<section class="section-block"><div class="section-header"><h2>Upcoming Premier League fixtures</h2></div>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>Gameweek</th><th>Home</th><th>Away</th><th>FDR (H / A)</th></tr></thead><tbody>${fxRows || `<tr><td colspan="4">No fixtures available right now.</td></tr>`}</tbody></table></div>
+    const fxShowMore = hasMoreFx
+      ? `<button type="button" class="btn btn-secondary table-show-more" onclick="revealTableRows(this)">Show all ${esc(fxList.length)}</button>`
+      : "";
+    main.innerHTML = `<section class="section-block"><div class="section-header"><h2>Upcoming Premier League fixtures</h2></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Fixture</th><th class="col-club">Gameweek</th><th class="num">FDR (H / A)</th></tr></thead><tbody>${fxRows || `<tr><td colspan="3">No fixtures available right now.</td></tr>`}</tbody></table></div>
+      ${fxShowMore}
     </section>`;
   } else if (state.view === "my-team") {
     const savedTid = readStore("chipped_team_id", state.teamId || "");
-    main.innerHTML = `${bannerHtml}<section class="section-block">
+    main.innerHTML = `<section class="section-block">
       <div class="section-header">
         <h2>Rate my team and transfer planner</h2>
       </div>
@@ -749,7 +882,8 @@ async function renderView(viewName, push = true) {
   } else if (state.view === "accuracy") {
     const acc = await loadAccuracy();
     const hist = Array.isArray(acc?.history) ? acc.history : [];
-    main.innerHTML = `${bannerHtml}<section class="section-block">
+    const hasMoreHist = hist.length > 5;
+    main.innerHTML = `<section class="section-block">
       <div class="section-header">
         <h2>Captain pick track record</h2>
       </div>
@@ -761,50 +895,57 @@ async function renderView(viewName, push = true) {
         <div class="metric-cell"><span class="metric-label">Settled Gameweeks</span><strong class="metric-value num">${esc(acc?.settled_count ?? 0)}</strong></div>
       </div>
       <div class="table-wrap" style="margin-top:18px"><table class="data-table">
-        <thead><tr><th>Gameweek</th><th>Captain</th><th>Predicted xPts</th><th>Actual pts</th><th>Status</th></tr></thead>
-        <tbody>${hist.map((h) => `<tr>
-          <td class="num">GW ${esc(h.gw)}</td>
-          <td><strong>${esc(h.player_name)}</strong></td>
-          <td class="num">${esc(h.predicted_xpts)}</td>
-          <td class="num">${h.actual_pts ?? "-"}</td>
-          <td>${h.settled ? `<strong style="color:var(--semantic-success);">Settled</strong>` : "Pending"}</td>
-        </tr>`).join("") || `<tr><td colspan="5">No captain picks logged yet.</td></tr>`}</tbody>
+        <thead><tr><th>Captain</th><th class="col-club">Gameweek</th><th class="num">xPts</th><th class="num">Actual</th><th class="num">Status</th></tr></thead>
+        <tbody>${hist.map((h, idx) => {
+          const extraAttr = hasMoreHist && idx >= 5 ? ` class="row-extra" hidden` : "";
+          return `<tr${extraAttr}>
+            <td>
+              <span class="p-name-cell">${esc(h.player_name)}</span>
+              <span class="p-sub">GW ${esc(h.gw)}</span>
+            </td>
+            <td class="col-club num">GW ${esc(h.gw)}</td>
+            <td class="num">${esc(h.predicted_xpts)}</td>
+            <td class="num">${h.actual_pts ?? "-"}</td>
+            <td class="num">${h.settled ? `<strong style="color:var(--semantic-success);">Settled</strong>` : "Pending"}</td>
+          </tr>`;
+        }).join("") || `<tr><td colspan="5">No captain picks logged yet.</td></tr>`}</tbody>
       </table></div>
+      ${hasMoreHist ? `<button type="button" class="btn btn-secondary table-show-more" onclick="revealTableRows(this)">Show all ${esc(hist.length)}</button>` : ""}
     </section>`;
   } else if (state.view === "cup") {
-    main.innerHTML = `${bannerHtml}<section class="section-block">
+    main.innerHTML = `<section class="section-block">
       <div class="section-header"><h2>Chipped Pro Cup and mini-leagues</h2></div>
       <p class="body-muted" style="margin-bottom:14px;">Inspect live classic mini-league standings and weekly Gameweek scores for your squad.</p>
       <button type="button" class="btn btn-primary" onclick="renderView('my-team')">Check my mini-leagues</button>
     </section>`;
   } else if (state.view === "how-it-works") {
-    main.innerHTML = `${bannerHtml}<section class="section-block">
+    main.innerHTML = `<section class="section-block">
       <div class="section-header"><h2>How Chipped works</h2></div>
       <ol class="body-list">
         <li><strong>Live FPL sync and xPts projections:</strong> Pulls player form, fixture difficulty ratings (FDR), and injury availability to rank expected points.</li>
         <li><strong>Unlock Gameweek Pro (KES ${esc(state.priceKes)}):</strong> Send an M-Pesa prompt for the active Gameweek with zero passwords or account signups.</li>
-        <li><strong>Restore anytime:</strong> Paid on another device or cleared your browser? Select Paid number in the header to restore access for the active Gameweek.</li>
+        <li><strong>Restore anytime:</strong> Paid on another device or cleared your browser? Select Paid number to restore access for the active Gameweek.</li>
       </ol>
       <p class="attribution-note">${esc(dash.attribution || "Data sourced from the official Fantasy Premier League API. Independent tool, not affiliated with the Premier League.")}</p>
     </section>`;
   } else if (state.view === "privacy") {
-    main.innerHTML = `${bannerHtml}<section class="section-block">
+    main.innerHTML = `<section class="section-block">
       <div class="section-header"><h2>Privacy policy</h2></div>
       <p class="body-muted">Chipped requires no accounts and no passwords. Your M-Pesa number is used solely to initiate your Gameweek payment prompt and restore active Pro access, and public FPL Team IDs are queried only to display public squad and league data.</p>
     </section>`;
   } else if (state.view === "terms") {
-    main.innerHTML = `${bannerHtml}<section class="section-block">
+    main.innerHTML = `<section class="section-block">
       <div class="section-header"><h2>Terms of use</h2></div>
       <p class="body-muted">Expected points, squad ratings, and transfer suggestions are statistical estimates built from official FPL data, not guaranteed match outcomes.</p>
     </section>`;
   } else if (state.view === "data-and-methodology") {
-    main.innerHTML = `${bannerHtml}<section class="section-block">
+    main.innerHTML = `<section class="section-block">
       <div class="section-header"><h2>Data and methodology</h2></div>
       <p class="body-muted">Projections combine official FPL expected points, recent form, fixture difficulty multipliers, double-Gameweek adjustments, and fitness availability within a £100.0m 15-player squad budget.</p>
     </section>`;
   } else if (state.view === "changelog") {
     const entries = await loadChangelog();
-    main.innerHTML = `${bannerHtml}<section class="section-block">
+    main.innerHTML = `<section class="section-block">
       <div class="section-header"><h2>Product changelog</h2></div>
       ${entries.map((e) => `<div class="changelog-entry">
         <div class="section-header" style="margin-bottom:8px;">
@@ -861,7 +1002,7 @@ async function submitStkPush(ev) {
   const statusEl = document.getElementById("payStatus");
   const phone = (phoneEl?.value || "").trim();
   if (statusEl) {
-    statusEl.style.color = "#828fff";
+    statusEl.style.color = "var(--primary-hover)";
     statusEl.textContent = "Sending M-Pesa prompt to your phone...";
   }
 
@@ -874,7 +1015,7 @@ async function submitStkPush(ev) {
     const data = await res.json();
     if (!res.ok || data.ok === false) {
       if (statusEl) {
-        statusEl.style.color = "#d0d6e0";
+        statusEl.style.color = "var(--ink-muted)";
         statusEl.textContent = data.detail || data.error || "Could not send M-Pesa prompt.";
       }
       return;
@@ -889,7 +1030,7 @@ async function submitStkPush(ev) {
       state.isPro = true;
       state.confirmNotice = data.message || `GW ${state.gw} Pro unlocked for +${state.phone}.`;
       if (statusEl) {
-        statusEl.style.color = "#27a644";
+        statusEl.style.color = "var(--semantic-success)";
         statusEl.textContent = `Confirmed! ${state.confirmNotice}`;
       }
       syncChrome();
@@ -902,7 +1043,7 @@ async function submitStkPush(ev) {
     }
 
     if (statusEl) {
-      statusEl.style.color = "#828fff";
+      statusEl.style.color = "var(--primary-hover)";
       statusEl.textContent = data.message || `M-Pesa prompt sent to +${state.phone}. Enter your PIN on your phone.`;
     }
 
@@ -922,7 +1063,7 @@ async function submitStkPush(ev) {
           state.isPro = true;
           state.confirmNotice = `Payment confirmed for +${state.phone}. GW ${state.gw} Pro is now active.`;
           if (statusEl) {
-            statusEl.style.color = "#27a644";
+            statusEl.style.color = "var(--semantic-success)";
             statusEl.textContent = `Payment confirmed! Unlocking GW ${state.gw} Pro...`;
           }
           syncChrome();
@@ -935,7 +1076,7 @@ async function submitStkPush(ev) {
           clearInterval(state.pollTimer);
           state.pollTimer = null;
           if (statusEl) {
-            statusEl.style.color = "#d0d6e0";
+            statusEl.style.color = "var(--ink-muted)";
             statusEl.textContent = "Confirmation timed out. If you entered your M-Pesa PIN, select Paid number to verify and unlock.";
           }
         }
@@ -943,7 +1084,7 @@ async function submitStkPush(ev) {
     }, 3000);
   } catch (_) {
     if (statusEl) {
-      statusEl.style.color = "#d0d6e0";
+      statusEl.style.color = "var(--ink-muted)";
       statusEl.textContent = "Network error while sending M-Pesa prompt.";
     }
   }
@@ -955,7 +1096,7 @@ async function submitRestorePhone(ev) {
   const statusEl = document.getElementById("restoreStatus");
   const phone = (phoneEl?.value || "").trim();
   if (statusEl) {
-    statusEl.style.color = "#828fff";
+    statusEl.style.color = "var(--primary-hover)";
     statusEl.textContent = "Checking M-Pesa payment for active Gameweek...";
   }
 
@@ -968,7 +1109,7 @@ async function submitRestorePhone(ev) {
     const data = await res.json();
     if (!res.ok || (!data.unlocked && !data.paid)) {
       if (statusEl) {
-        statusEl.style.color = "#d0d6e0";
+        statusEl.style.color = "var(--ink-muted)";
         statusEl.textContent = data.message || data.detail || data.error || "No active unlock found for this number.";
       }
       return;
@@ -981,7 +1122,7 @@ async function submitRestorePhone(ev) {
     writeStore("chipped_phone", state.phone);
     if (state.refId) writeStore("chipped_ref_id", state.refId);
     if (statusEl) {
-      statusEl.style.color = "#27a644";
+      statusEl.style.color = "var(--semantic-success)";
       statusEl.textContent = `Confirmed! ${state.confirmNotice}`;
     }
     syncChrome();
@@ -992,7 +1133,7 @@ async function submitRestorePhone(ev) {
     }, 900);
   } catch (_) {
     if (statusEl) {
-      statusEl.style.color = "#d0d6e0";
+      statusEl.style.color = "var(--ink-muted)";
       statusEl.textContent = "Network error while checking unlock.";
     }
   }
@@ -1000,7 +1141,16 @@ async function submitRestorePhone(ev) {
 
 window.addEventListener("scroll", () => {
   const topbar = document.getElementById("topbar");
-  if (topbar) topbar.classList.toggle("scrolled", window.scrollY > 8);
+  const y = window.scrollY;
+  if (topbar) {
+    topbar.classList.toggle("scrolled", y > 8);
+    if (y > 48 && y > state.lastScrollY) {
+      topbar.classList.add("condensed");
+    } else if (y < state.lastScrollY || y <= 48) {
+      topbar.classList.remove("condensed");
+    }
+  }
+  state.lastScrollY = y;
 }, { passive: true });
 
 window.addEventListener("keydown", (ev) => {
@@ -1014,6 +1164,13 @@ window.addEventListener("popstate", (ev) => {
 
 window.addEventListener("DOMContentLoaded", async () => {
   applyTheme(getTheme());
+  const nav = document.getElementById("navLinks");
+  if (nav) {
+    nav.addEventListener("scroll", updateNavScrollMask, { passive: true });
+    window.addEventListener("resize", updateNavScrollMask, { passive: true });
+    updateNavScrollMask();
+  }
+
   const p = window.location.pathname;
   const reverseMap = {
     "/": "hub",
