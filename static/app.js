@@ -36,6 +36,14 @@ function writeStore(key, val) {
   } catch (_) {}
 }
 
+async function safeJson(res) {
+  try {
+    return await res.json();
+  } catch (_) {
+    return {};
+  }
+}
+
 function getTheme() {
   const saved = readStore("chipped_theme", "");
   if (saved === "light" || saved === "dark") return saved;
@@ -78,6 +86,7 @@ const state = {
   pollTimer: null,
   countdownTimer: null,
   lastScrollY: 0,
+  lastModalTrigger: null,
 };
 
 function isGatingOff() {
@@ -371,7 +380,7 @@ function normalizeDashboardPayload(raw) {
 async function loadDashboard() {
   const res = await fetch(`/api/dashboard${authQuery()}`, { cache: "no-store" });
   if (!res.ok) throw new Error(`Dashboard request failed (${res.status})`);
-  const raw = await res.json();
+  const raw = await safeJson(res);
   const data = normalizeDashboardPayload(raw);
   state.dashboard = data;
   state.gw = data.gw ?? state.gw;
@@ -387,7 +396,7 @@ async function loadPlayersPool() {
   try {
     const res = await fetch(`/api/players${authQuery()}`, { cache: "no-store" });
     if (!res.ok) return state.playersPool;
-    const data = await res.json();
+    const data = await safeJson(res);
     state.playersPool = Array.isArray(data.players) ? data.players : [];
     return state.playersPool;
   } catch (_) {
@@ -397,9 +406,9 @@ async function loadPlayersPool() {
 
 async function loadAccuracy() {
   try {
-    const res = await fetch("/api/accuracy");
+    const res = await fetch("/api/accuracy", { cache: "no-store" });
     if (!res.ok) return state.accuracy;
-    const data = await res.json();
+    const data = await safeJson(res);
     state.accuracy = data;
     return data;
   } catch (_) {
@@ -409,9 +418,9 @@ async function loadAccuracy() {
 
 async function loadChangelog() {
   try {
-    const res = await fetch("/api/changelog");
+    const res = await fetch("/api/changelog", { cache: "no-store" });
     if (!res.ok) return state.changelog;
-    const data = await res.json();
+    const data = await safeJson(res);
     state.changelog = Array.isArray(data.entries) ? data.entries : [];
     return state.changelog;
   } catch (_) {
@@ -624,7 +633,7 @@ async function analyzeMyTeam(teamIdVal) {
 
   try {
     const res = await fetch(`/api/my-team/${tid}${authQuery()}`, { cache: "no-store" });
-    const data = await res.json();
+    const data = await safeJson(res);
     if (!res.ok || data.ok === false) {
       if (box) {
         box.innerHTML = `<section class="section-block">
@@ -663,7 +672,7 @@ async function inspectLeague(leagueId) {
 
   try {
     const res = await fetch(`/api/league/${leagueId}${qs}`, { cache: "no-store" });
-    const data = await res.json();
+    const data = await safeJson(res);
     if (!res.ok || data.ok === false) {
       box.innerHTML = `<div class="lock-row">
         <span class="lock-row-label">${lockIconSvg()}<span>Full list in Pro</span></span>
@@ -959,6 +968,7 @@ async function renderView(viewName, push = true) {
 }
 
 function openPayModal() {
+  state.lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const m = document.getElementById("payModal");
   if (m) m.classList.add("open");
   const inp = document.getElementById("payPhone");
@@ -974,6 +984,7 @@ function openPayModal() {
 }
 
 function openRestoreModal() {
+  state.lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const m = document.getElementById("restoreModal");
   if (m) m.classList.add("open");
   const inp = document.getElementById("restorePhone");
@@ -994,6 +1005,12 @@ function closeModals() {
     state.pollTimer = null;
   }
   document.querySelectorAll(".modal-backdrop").forEach((m) => m.classList.remove("open"));
+  if (state.lastModalTrigger && document.contains(state.lastModalTrigger)) {
+    try {
+      state.lastModalTrigger.focus();
+    } catch (_) {}
+  }
+  state.lastModalTrigger = null;
 }
 
 async function submitStkPush(ev) {
@@ -1012,7 +1029,7 @@ async function submitStkPush(ev) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone, gw: state.gw }),
     });
-    const data = await res.json();
+    const data = await safeJson(res);
     if (!res.ok || data.ok === false) {
       if (statusEl) {
         statusEl.style.color = "var(--ink-muted)";
@@ -1056,7 +1073,7 @@ async function submitStkPush(ev) {
       }
       try {
         const sRes = await fetch(`/api/pay/status/${encodeURIComponent(state.refId)}?phone=${encodeURIComponent(state.phone)}`, { cache: "no-store" });
-        const sData = await sRes.json();
+        const sData = await safeJson(sRes);
         if (sData.unlocked || sData.paid) {
           clearInterval(state.pollTimer);
           state.pollTimer = null;
@@ -1106,7 +1123,7 @@ async function submitRestorePhone(ev) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone, gw: state.gw }),
     });
-    const data = await res.json();
+    const data = await safeJson(res);
     if (!res.ok || (!data.unlocked && !data.paid)) {
       if (statusEl) {
         statusEl.style.color = "var(--ink-muted)";
@@ -1160,6 +1177,17 @@ window.addEventListener("keydown", (ev) => {
 window.addEventListener("popstate", (ev) => {
   const v = ev.state?.view || "hub";
   renderView(v, false);
+});
+
+window.addEventListener("pagehide", () => {
+  if (state.pollTimer) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+  if (state.countdownTimer) {
+    clearInterval(state.countdownTimer);
+    state.countdownTimer = null;
+  }
 });
 
 window.addEventListener("DOMContentLoaded", async () => {
