@@ -36,6 +36,27 @@ function writeStore(key, val) {
   } catch (_) {}
 }
 
+function getTheme() {
+  const saved = readStore("chipped_theme", "dark");
+  return saved === "light" ? "light" : "dark";
+}
+
+function applyTheme(theme) {
+  const normalized = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", normalized);
+  writeStore("chipped_theme", normalized);
+  const btn = document.getElementById("themeToggleBtn");
+  if (btn) {
+    const isLight = normalized === "light";
+    btn.textContent = isLight ? "Dark mode" : "Light mode";
+    btn.setAttribute("aria-pressed", String(isLight));
+  }
+}
+
+function toggleTheme() {
+  applyTheme(getTheme() === "dark" ? "light" : "dark");
+}
+
 const state = {
   view: "hub",
   teamId: readStore("chipped_team_id", ""),
@@ -65,20 +86,20 @@ function esc(v) {
     .replaceAll('"', "&quot;");
 }
 
-function fdrColor(fdr) {
+function fdrStyle(fdr) {
   const n = Number(fdr || 3);
-  if (n <= 1) return "#00ff87";
-  if (n === 2) return "#01b863";
-  if (n === 3) return "#e7e7e7";
-  if (n === 4) return "#ff005a";
-  return "#80072d";
+  if (n <= 1) return "background:#27a644;color:#ffffff;";
+  if (n === 2) return "background:#1e7e34;color:#ffffff;";
+  if (n === 3) return "background:var(--surface-3);color:var(--ink-muted);border:1px solid var(--hairline-strong);";
+  if (n === 4) return "background:#5e6ad2;color:#ffffff;";
+  return "background:#3e3e44;color:#f7f8f8;";
 }
 
 function renderKitSvg(clubCode, isGkp = false) {
   const code = String(clubCode || "UNK").toUpperCase();
   const kit = isGkp
-    ? { primary: "#00ff87", secondary: "#110214", pattern: "solid" }
-    : CLUB_COLORS[code] || { primary: "#37003c", secondary: "#00ff87", pattern: "solid" };
+    ? { primary: "#5e6ad2", secondary: "#f7f8f8", pattern: "solid" }
+    : CLUB_COLORS[code] || { primary: "#23252a", secondary: "#828fff", pattern: "solid" };
 
   let detail = "";
   if (kit.pattern === "stripes") {
@@ -90,7 +111,7 @@ function renderKitSvg(clubCode, isGkp = false) {
   }
 
   return `<svg viewBox="0 0 62 54" class="kit-svg" aria-hidden="true">
-    <polygon points="16,14 46,14 56,24 50,31 44,25 44,50 18,50 18,25 12,31 6,24" fill="${kit.primary}" stroke="#0b010d" stroke-width="2"/>
+    <polygon points="16,14 46,14 56,24 50,31 44,25 44,50 18,50 18,25 12,31 6,24" fill="${kit.primary}" stroke="var(--kit-stroke)" stroke-width="2"/>
     ${detail}
     <path d="M24,14 Q31,21 38,14" fill="none" stroke="${kit.secondary}" stroke-width="2.2"/>
   </svg>`;
@@ -112,8 +133,8 @@ function renderPlayerCard(p, opts = {}) {
 
   const fdrNum = Number(p.fdr ?? 3);
   const fdrMark = isBlank
-    ? `<span class="fdr-mark" style="background:#3a2740;color:#fff;">Blank</span>`
-    : `<span class="fdr-mark" style="background:${fdrColor(fdrNum)};color:${fdrNum >= 4 ? "#fff" : "#110214"};">FDR ${esc(fdrNum)}</span>`;
+    ? `<span class="fdr-mark" style="background:var(--surface-3);color:var(--ink-subtle);border:1px solid var(--hairline);">Blank</span>`
+    : `<span class="fdr-mark" style="${fdrStyle(fdrNum)}">FDR ${esc(fdrNum)}</span>`;
 
   return `<div class="pitch-card ${isLocked ? "locked" : ""}" ${isLocked ? 'onclick="openPayModal()" style="cursor:pointer;"' : ""}>
     <div class="pitch-card-top">
@@ -144,7 +165,7 @@ function renderPitchBlock(starters, bench, capId, vcId) {
 
   return `<div>
     <div class="section-header">
-      <h2>Optimal Best XI</h2>
+      <h2>Optimal best XI</h2>
       <span class="meta-inline num">Formation ${esc(formation)}</span>
     </div>
     <div class="pitch-turf">
@@ -162,9 +183,9 @@ function renderPitchBlock(starters, bench, capId, vcId) {
     <div class="legend-bar">
       <span><strong class="armband-mark cap">C</strong> Captain (2x)</span>
       <span><strong class="armband-mark vc">V</strong> Vice-Captain</span>
-      <span><i class="fdr-dot" style="background:#00ff87"></i>FDR 1-2 Easy</span>
-      <span><i class="fdr-dot" style="background:#e7e7e7"></i>FDR 3 Neutral</span>
-      <span><i class="fdr-dot" style="background:#ff005a"></i>FDR 4-5 Hard</span>
+      <span><i class="fdr-dot" style="background:#27a644"></i>FDR 1-2 Easy</span>
+      <span><i class="fdr-dot" style="background:#34343a"></i>FDR 3 Neutral</span>
+      <span><i class="fdr-dot" style="background:#5e6ad2"></i>FDR 4-5 Hard</span>
       <span><i class="fit-dot dot-amber"></i>Doubt</span>
       <span><i class="fit-dot dot-red"></i>Flagged</span>
     </div>
@@ -183,7 +204,6 @@ function renderProBanner() {
     return `<div class="notice-strip">
       <p>Unlock full Gameweek ${esc(state.gw ?? "")} Best XI picks, captain rankings, differentials, and Rate My Team transfer plans for <strong>KES ${esc(state.priceKes)}</strong>.</p>
       <div class="notice-actions">
-        <button type="button" class="text-action" onclick="openRestoreModal()">Paid number</button>
         <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>
       </div>
     </div>`;
@@ -196,10 +216,7 @@ function renderProFeatureLock(featureName) {
   if (state.isPro) return "";
   return `<div class="lock-inline">
     <span class="body-muted">Unlock Gameweek ${esc(state.gw ?? "")} Pro (KES ${esc(state.priceKes)}) to view full ${esc(featureName)}.</span>
-    <div class="notice-actions">
-      <button type="button" class="text-action" onclick="openRestoreModal()">Paid number</button>
-      <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>
-    </div>
+    <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>
   </div>`;
 }
 
@@ -239,6 +256,7 @@ function authQuery() {
 }
 
 function syncChrome() {
+  applyTheme(getTheme());
   const gwBadge = document.getElementById("topGwBadge");
   if (gwBadge && state.gw) gwBadge.textContent = `GW ${state.gw}`;
   if (state.deadline) startCountdown(state.deadline);
@@ -249,10 +267,16 @@ function syncChrome() {
 
   const navActions = document.getElementById("navActions");
   if (navActions) {
+    const isLight = getTheme() === "light";
+    const themeLabel = isLight ? "Dark mode" : "Light mode";
     if (state.isPro) {
-      navActions.innerHTML = `<span class="pro-active-label num">Pro active${state.phone ? ` · +${esc(state.phone)}` : ""}</span>`;
+      navActions.innerHTML = `
+        <button type="button" class="text-action" id="themeToggleBtn" aria-pressed="${String(isLight)}" onclick="toggleTheme()">${themeLabel}</button>
+        <span class="pro-active-label num">Pro active${state.phone ? ` · +${esc(state.phone)}` : ""}</span>
+      `;
     } else {
       navActions.innerHTML = `
+        <button type="button" class="text-action" id="themeToggleBtn" aria-pressed="${String(isLight)}" onclick="toggleTheme()">${themeLabel}</button>
         <button type="button" class="text-action" onclick="openRestoreModal()">Paid number</button>
         <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>
       `;
@@ -423,7 +447,7 @@ function renderMyTeamHtml(mt) {
         ${posBars}
       </div>
     </div>
-    <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
+    <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--hairline);">
       <ul class="body-list">${(Array.isArray(mt.insights) ? mt.insights : []).map((line) => `<li>${esc(line)}</li>`).join("")}</ul>
     </div>
   </section>
@@ -447,7 +471,7 @@ function renderMyTeamHtml(mt) {
   <section class="section-block">
     <div class="section-header">
       <h2>Chip timing strategy</h2>
-      <span class="meta-inline">Action: <strong style="color:var(--accent);">${esc(chip.recommended || "HOLD")}</strong></span>
+      <span class="meta-inline">Action: <strong style="color:var(--primary-hover);">${esc(chip.recommended || "HOLD")}</strong></span>
     </div>
     <p class="body-muted">${esc(chip.reason || "")}</p>
     <div class="chip-summary">
@@ -533,7 +557,7 @@ async function inspectLeague(leagueId) {
       return;
     }
     const rows = Array.isArray(data.top_entries) ? data.top_entries : [];
-    box.innerHTML = `<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
+    box.innerHTML = `<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--hairline);">
       <h3 style="margin-bottom:10px;">${esc(data.name)}</h3>
       <div class="table-wrap"><table class="data-table">
         <thead><tr><th>Rank</th><th>Team</th><th>Manager</th><th>GW pts</th><th>Total</th></tr></thead>
@@ -603,7 +627,7 @@ async function renderView(viewName, push = true) {
     main.innerHTML = `
       <section class="stage-head">
         <div>
-          <h1>Gameweek ${esc(dash.gw ?? "--")} Optimal XI &amp; Projections</h1>
+          <h1>Gameweek ${esc(dash.gw ?? "--")} optimal XI and projections</h1>
           <p class="body-muted">Live expected points, captaincy rankings, and squad audit built from official FPL data.</p>
         </div>
         <div class="stage-meta">
@@ -635,7 +659,7 @@ async function renderView(viewName, push = true) {
 
       <section class="section-block">
         ${renderPitchBlock(sq.starters || [], sq.bench || [], capId, vcId)}
-        ${renderProFeatureLock("Optimal Best XI and bench")}
+        ${renderProFeatureLock("Optimal best XI and bench")}
       </section>
 
       <div class="two-col">
@@ -675,7 +699,7 @@ async function renderView(viewName, push = true) {
     `;
     startCountdown(dash.deadline);
   } else if (state.view === "squad") {
-    main.innerHTML = `${bannerHtml}<section class="section-block">${renderPitchBlock(sq.starters || [], sq.bench || [], capId, vcId)}${renderProFeatureLock("Optimal Best XI")}</section>`;
+    main.innerHTML = `${bannerHtml}<section class="section-block">${renderPitchBlock(sq.starters || [], sq.bench || [], capId, vcId)}${renderProFeatureLock("Optimal best XI")}</section>`;
   } else if (state.view === "captains") {
     main.innerHTML = `${bannerHtml}<section class="section-block"><div class="section-header"><h2>Top Gameweek captain picks</h2><span class="meta-inline">2x expected points</span></div>${renderPlayerTable(dash.captain_picks || [])}${renderProFeatureLock("captain rankings")}</section>`;
   } else if (state.view === "prices") {
@@ -743,7 +767,7 @@ async function renderView(viewName, push = true) {
           <td><strong>${esc(h.player_name)}</strong></td>
           <td class="num">${esc(h.predicted_xpts)}</td>
           <td class="num">${h.actual_pts ?? "-"}</td>
-          <td>${h.settled ? `<strong style="color:var(--accent);">Settled</strong>` : "Pending"}</td>
+          <td>${h.settled ? `<strong style="color:var(--semantic-success);">Settled</strong>` : "Pending"}</td>
         </tr>`).join("") || `<tr><td colspan="5">No captain picks logged yet.</td></tr>`}</tbody>
       </table></div>
     </section>`;
@@ -837,7 +861,7 @@ async function submitStkPush(ev) {
   const statusEl = document.getElementById("payStatus");
   const phone = (phoneEl?.value || "").trim();
   if (statusEl) {
-    statusEl.style.color = "#00ff87";
+    statusEl.style.color = "#828fff";
     statusEl.textContent = "Sending M-Pesa prompt to your phone...";
   }
 
@@ -850,7 +874,7 @@ async function submitStkPush(ev) {
     const data = await res.json();
     if (!res.ok || data.ok === false) {
       if (statusEl) {
-        statusEl.style.color = "#ff85a8";
+        statusEl.style.color = "#d0d6e0";
         statusEl.textContent = data.detail || data.error || "Could not send M-Pesa prompt.";
       }
       return;
@@ -865,7 +889,7 @@ async function submitStkPush(ev) {
       state.isPro = true;
       state.confirmNotice = data.message || `GW ${state.gw} Pro unlocked for +${state.phone}.`;
       if (statusEl) {
-        statusEl.style.color = "#00ff87";
+        statusEl.style.color = "#27a644";
         statusEl.textContent = `Confirmed! ${state.confirmNotice}`;
       }
       syncChrome();
@@ -878,7 +902,7 @@ async function submitStkPush(ev) {
     }
 
     if (statusEl) {
-      statusEl.style.color = "#00ff87";
+      statusEl.style.color = "#828fff";
       statusEl.textContent = data.message || `M-Pesa prompt sent to +${state.phone}. Enter your PIN on your phone.`;
     }
 
@@ -898,7 +922,7 @@ async function submitStkPush(ev) {
           state.isPro = true;
           state.confirmNotice = `Payment confirmed for +${state.phone}. GW ${state.gw} Pro is now active.`;
           if (statusEl) {
-            statusEl.style.color = "#00ff87";
+            statusEl.style.color = "#27a644";
             statusEl.textContent = `Payment confirmed! Unlocking GW ${state.gw} Pro...`;
           }
           syncChrome();
@@ -911,7 +935,7 @@ async function submitStkPush(ev) {
           clearInterval(state.pollTimer);
           state.pollTimer = null;
           if (statusEl) {
-            statusEl.style.color = "#ff85a8";
+            statusEl.style.color = "#d0d6e0";
             statusEl.textContent = "Confirmation timed out. If you entered your M-Pesa PIN, select Paid number to verify and unlock.";
           }
         }
@@ -919,7 +943,7 @@ async function submitStkPush(ev) {
     }, 3000);
   } catch (_) {
     if (statusEl) {
-      statusEl.style.color = "#ff85a8";
+      statusEl.style.color = "#d0d6e0";
       statusEl.textContent = "Network error while sending M-Pesa prompt.";
     }
   }
@@ -931,7 +955,7 @@ async function submitRestorePhone(ev) {
   const statusEl = document.getElementById("restoreStatus");
   const phone = (phoneEl?.value || "").trim();
   if (statusEl) {
-    statusEl.style.color = "#00ff87";
+    statusEl.style.color = "#828fff";
     statusEl.textContent = "Checking M-Pesa payment for active Gameweek...";
   }
 
@@ -944,7 +968,7 @@ async function submitRestorePhone(ev) {
     const data = await res.json();
     if (!res.ok || (!data.unlocked && !data.paid)) {
       if (statusEl) {
-        statusEl.style.color = "#ff85a8";
+        statusEl.style.color = "#d0d6e0";
         statusEl.textContent = data.message || data.detail || data.error || "No active unlock found for this number.";
       }
       return;
@@ -957,7 +981,7 @@ async function submitRestorePhone(ev) {
     writeStore("chipped_phone", state.phone);
     if (state.refId) writeStore("chipped_ref_id", state.refId);
     if (statusEl) {
-      statusEl.style.color = "#00ff87";
+      statusEl.style.color = "#27a644";
       statusEl.textContent = `Confirmed! ${state.confirmNotice}`;
     }
     syncChrome();
@@ -968,7 +992,7 @@ async function submitRestorePhone(ev) {
     }, 900);
   } catch (_) {
     if (statusEl) {
-      statusEl.style.color = "#ff85a8";
+      statusEl.style.color = "#d0d6e0";
       statusEl.textContent = "Network error while checking unlock.";
     }
   }
@@ -989,6 +1013,7 @@ window.addEventListener("popstate", (ev) => {
 });
 
 window.addEventListener("DOMContentLoaded", async () => {
+  applyTheme(getTheme());
   const p = window.location.pathname;
   const reverseMap = {
     "/": "hub",
