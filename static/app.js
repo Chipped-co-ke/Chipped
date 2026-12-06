@@ -85,7 +85,7 @@ const state = {
   confirmNotice: "",
   pollTimer: null,
   countdownTimer: null,
-  lastScrollY: 0,
+  fabTimer: null,
   lastModalTrigger: null,
 };
 
@@ -112,7 +112,7 @@ function renderKitSvg(clubCode, isGkp = false, isLocked = false) {
     </svg>`;
   }
 
-  const code = String(clubCode || "UNK").toUpperCase();
+  const code = String(clubCode || "").toUpperCase();
   const kit = isGkp
     ? { primary: "#5e6ad2", secondary: "#f7f8f8", pattern: "solid" }
     : CLUB_COLORS[code] || { primary: "#23252a", secondary: "#828fff", pattern: "solid" };
@@ -252,7 +252,7 @@ function renderProBanner() {
   return `<div class="notice-strip">
     <p>Unlock Gameweek ${esc(state.gw ?? "")} picks · <strong>KES ${esc(state.priceKes)}</strong></p>
     <div class="notice-actions">
-      <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>
+      <button type="button" class="btn btn-primary" onclick="openPayModal()"><span>Unlock · KES ${esc(state.priceKes)}</span></button>
     </div>
   </div>`;
 }
@@ -333,7 +333,7 @@ function syncChrome() {
     } else {
       navActions.innerHTML = `
         <button type="button" class="text-action" onclick="openRestoreModal()">Paid number</button>
-        <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock<span class="unlock-kes-suffix"> · KES ${esc(state.priceKes)}</span></button>
+        <button type="button" class="btn btn-primary" onclick="openPayModal()"><span>Unlock<span class="unlock-kes-suffix"> · KES ${esc(state.priceKes)}</span></span></button>
       `;
     }
   }
@@ -638,7 +638,7 @@ async function analyzeMyTeam(teamIdVal) {
       if (box) {
         box.innerHTML = `<section class="section-block">
           <p class="body-muted">${esc(data.detail || data.error || "Could not load squad.")}</p>
-          ${data.locked ? `<button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="openPayModal()">Unlock · KES ${esc(state.priceKes)}</button>` : ""}
+          ${data.locked ? `<button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="openPayModal()"><span>Unlock · KES ${esc(state.priceKes)}</span></button>` : ""}
         </section>`;
       }
       if (data.locked) openPayModal();
@@ -1161,13 +1161,14 @@ window.addEventListener("scroll", () => {
   const y = window.scrollY;
   if (topbar) {
     topbar.classList.toggle("scrolled", y > 8);
-    if (y > 48 && y > state.lastScrollY) {
-      topbar.classList.add("condensed");
-    } else if (y < state.lastScrollY || y <= 48) {
-      topbar.classList.remove("condensed");
-    }
   }
-  state.lastScrollY = y;
+
+  const fab = document.getElementById("themeFab");
+  if (fab) {
+    fab.classList.add("is-scrolling");
+    clearTimeout(state.fabTimer);
+    state.fabTimer = setTimeout(() => fab.classList.remove("is-scrolling"), 600);
+  }
 }, { passive: true });
 
 window.addEventListener("keydown", (ev) => {
@@ -1187,6 +1188,10 @@ window.addEventListener("pagehide", () => {
   if (state.countdownTimer) {
     clearInterval(state.countdownTimer);
     state.countdownTimer = null;
+  }
+  if (state.fabTimer) {
+    clearTimeout(state.fabTimer);
+    state.fabTimer = null;
   }
 });
 

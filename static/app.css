@@ -1232,7 +1232,12 @@ h3 {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
   z-index: 50;
   cursor: pointer;
-  transition: transform 160ms var(--ease-out), background-color 160ms var(--ease-out);
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+
+.theme-fab.is-scrolling {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .theme-fab:active {
@@ -1332,6 +1337,14 @@ h3 {
   .footer-inner {
     padding-inline: 12px;
   }
+  .topbar {
+    position: sticky;
+    top: -52px;
+    overflow-anchor: none;
+    background: var(--topbar-scrolled);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
   .topbar-inner {
     flex-wrap: wrap;
     row-gap: 0;
@@ -1383,10 +1396,6 @@ h3 {
     min-height: 44px;
     scroll-snap-align: center;
   }
-  .topbar.condensed .brand,
-  .topbar.condensed .nav-actions {
-    display: none;
-  }
 
   .container {
     padding-top: 12px;
@@ -1423,7 +1432,6 @@ h3 {
     font-size: 1.125rem;
   }
 
-  /* 4-column mobile table */
   .data-table {
     font-size: 0.875rem;
     line-height: 1.35;
@@ -1455,7 +1463,6 @@ h3 {
     text-overflow: ellipsis;
   }
 
-  /* Pitch mobile rules */
   .pitch-turf::after {
     display: none;
   }
