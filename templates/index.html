@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#010102" />
   <title>Chipped — FPL xPts, Optimal Best XI and Squad Advisor for Kenya</title>
   <meta name="description" content="Data-driven Fantasy Premier League xPts, Best XI pitch optimizer, Rate My Team, and M-Pesa Pro unlock." />
   <link rel="canonical" href="https://chipped.co.ke/" />
@@ -16,13 +17,15 @@
   <link rel="stylesheet" href="/static/app.css" />
   <script>
     (function () {
+      var t = "dark";
       try {
-        var saved = localStorage.getItem("chipped_theme");
-        var theme = saved === "light" || saved === "dark" ? saved : "dark";
-        document.documentElement.setAttribute("data-theme", theme);
-      } catch (_) {
-        document.documentElement.setAttribute("data-theme", "dark");
-      }
+        var s = localStorage.getItem("chipped_theme");
+        if (s === "light" || s === "dark") t = s;
+        else if (window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches) t = "light";
+      } catch (_) {}
+      document.documentElement.setAttribute("data-theme", t);
+      var m = document.querySelector('meta[name="theme-color"]');
+      if (m) m.setAttribute("content", t === "light" ? "#f7f8fa" : "#010102");
     })();
   </script>
   <script src="/static/app.js" defer></script>
@@ -36,21 +39,20 @@
         <span class="brand-gw num" id="topGwBadge">GW --</span>
       </a>
 
-      <nav class="nav-links" aria-label="Main navigation">
+      <nav class="nav-links" id="navLinks" aria-label="Main navigation">
         <button type="button" class="nav-btn active" data-route="hub" onclick="renderView('hub')">Hub</button>
         <button type="button" class="nav-btn" data-route="squad" onclick="renderView('squad')">Best XI</button>
         <button type="button" class="nav-btn" data-route="captains" onclick="renderView('captains')">Captains</button>
         <button type="button" class="nav-btn" data-route="prices" onclick="renderView('prices')">Prices</button>
         <button type="button" class="nav-btn" data-route="players" onclick="renderView('players')">Players</button>
-        <button type="button" class="nav-btn" data-route="scout" onclick="renderView('scout')">Scout</button>
-        <button type="button" class="nav-btn" data-route="my-team" onclick="renderView('my-team')">My Team</button>
         <button type="button" class="nav-btn" data-route="fixtures" onclick="renderView('fixtures')">Fixtures</button>
+        <button type="button" class="nav-btn" data-route="my-team" onclick="renderView('my-team')">My Team</button>
+        <button type="button" class="nav-btn" data-route="scout" onclick="renderView('scout')">Scout</button>
         <button type="button" class="nav-btn" data-route="accuracy" onclick="renderView('accuracy')">Accuracy</button>
         <button type="button" class="nav-btn" data-route="how-it-works" onclick="renderView('how-it-works')">Guide</button>
       </nav>
 
       <div class="nav-actions" id="navActions">
-        <button type="button" class="text-action" id="themeToggleBtn" aria-pressed="false" onclick="toggleTheme()">Light mode</button>
         <button type="button" class="text-action" onclick="openRestoreModal()">Paid number</button>
         <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · <span data-price-kes>KES 20</span></button>
       </div>
@@ -77,9 +79,20 @@
         <a href="/accuracy" onclick="event.preventDefault(); renderView('accuracy')">Accuracy</a>
         <a href="/changelog" onclick="event.preventDefault(); renderView('changelog')">Changelog</a>
         <a href="/privacy" onclick="event.preventDefault(); renderView('privacy')">Privacy</a>
+        <a href="#restore" class="footer-restore-link" onclick="event.preventDefault(); openRestoreModal()">Restore paid number</a>
       </nav>
     </div>
   </footer>
+
+  <button type="button" class="theme-fab" id="themeFab" aria-label="Switch to light mode" onclick="toggleTheme()">
+    <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </svg>
+    <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+    </svg>
+  </button>
 
   <div class="modal-backdrop" id="payModal" role="dialog" aria-modal="true" aria-labelledby="payModalTitle" onclick="if (event.target === this) closeModals();">
     <div class="modal-card">
@@ -97,6 +110,7 @@
         <button type="submit" class="btn btn-primary btn-full">Send M-Pesa prompt · <span data-price-kes>KES 20</span></button>
       </form>
       <p id="payStatus" class="status-note" role="status" aria-live="polite"></p>
+      <button type="button" class="text-action modal-restore-link" onclick="closeModals(); openRestoreModal();">Already paid? Restore with your number</button>
     </div>
   </div>
 
