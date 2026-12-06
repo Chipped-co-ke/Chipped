@@ -28,6 +28,7 @@
       if (m) m.setAttribute("content", t === "light" ? "#f7f8fa" : "#010102");
     })();
   </script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -53,8 +54,8 @@
       </nav>
 
       <div class="nav-actions" id="navActions">
-        <button type="button" class="text-action" onclick="openRestoreModal()">Paid number</button>
-        <button type="button" class="btn btn-primary" onclick="openPayModal()"><span>Unlock · <span data-price-kes>KES 20</span></span></button>
+        <button type="button" class="btn btn-secondary" onclick="openSignInModal()">Sign in</button>
+        <button type="button" class="btn btn-primary" onclick="onUnlockPro()"><span>Unlock<span class="unlock-kes-suffix"> · <span data-price-kes>KES 20</span></span></span></button>
       </div>
     </div>
   </header>
@@ -93,6 +94,35 @@
       <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
     </svg>
   </button>
+
+  <div class="modal-backdrop" id="signInModal" role="dialog" aria-modal="true" aria-labelledby="signInModalTitle" onclick="if (event.target === this) closeModals();">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="footer-brand">
+          <img src="/static/logo.jpg" alt="Chipped logo" class="brand-logo sm" />
+          <h2 id="signInModalTitle">Sign in to Chipped</h2>
+        </div>
+        <button type="button" class="modal-close" aria-label="Close modal" onclick="closeModals()">✕</button>
+      </div>
+      <p class="body-muted">Continue with Google to link your M-Pesa Pro pass across devices and save your default FPL Team ID for Rate My Team.</p>
+      <div id="googleSignInSlot" class="google-btn-slot"></div>
+      <p id="signInStatus" class="status-note" role="status" aria-live="polite"></p>
+      <button type="button" class="text-action modal-restore-link" onclick="closeModals(); openRestoreModal();">Already paid? Restore with your M-Pesa number</button>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="profileModal" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle" onclick="if (event.target === this) closeModals();">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="footer-brand">
+          <img src="/static/logo.jpg" alt="Chipped logo" class="brand-logo sm" />
+          <h2 id="profileModalTitle">Account &amp; Profile</h2>
+        </div>
+        <button type="button" class="modal-close" aria-label="Close modal" onclick="closeModals()">✕</button>
+      </div>
+      <div id="profileModalBody" class="profile-modal-body"></div>
+    </div>
+  </div>
 
   <div class="modal-backdrop" id="payModal" role="dialog" aria-modal="true" aria-labelledby="payModalTitle" onclick="if (event.target === this) closeModals();">
     <div class="modal-card">
