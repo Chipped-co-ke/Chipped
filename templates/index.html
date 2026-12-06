@@ -54,7 +54,7 @@
 
       <div class="nav-actions" id="navActions">
         <button type="button" class="text-action" onclick="openRestoreModal()">Paid number</button>
-        <button type="button" class="btn btn-primary" onclick="openPayModal()">Unlock · <span data-price-kes>KES 20</span></button>
+        <button type="button" class="btn btn-primary" onclick="openPayModal()"><span>Unlock · <span data-price-kes>KES 20</span></span></button>
       </div>
     </div>
   </header>
@@ -107,7 +107,7 @@
       <form onsubmit="submitStkPush(event)" class="modal-form">
         <label for="payPhone" class="sr-only">M-Pesa Phone Number</label>
         <input id="payPhone" class="input" type="tel" inputmode="tel" autocomplete="tel" placeholder="07XX XXX XXX" required />
-        <button type="submit" class="btn btn-primary btn-full">Send M-Pesa prompt · <span data-price-kes>KES 20</span></button>
+        <button type="submit" class="btn btn-primary btn-full"><span>Send M-Pesa prompt · <span data-price-kes>KES 20</span></span></button>
       </form>
       <p id="payStatus" class="status-note" role="status" aria-live="polite"></p>
       <button type="button" class="text-action modal-restore-link" onclick="closeModals(); openRestoreModal();">Already paid? Restore with your number</button>
