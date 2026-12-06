@@ -264,7 +264,7 @@ body {
 .nav-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -291,7 +291,49 @@ body {
   }
 }
 
+.account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-2);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-pill);
+  padding: 4px 12px 4px 6px;
+  min-height: 40px;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+}
+
+@media (hover: hover) {
+  .account-pill:hover {
+    background: var(--surface-3);
+    border-color: var(--hairline-strong);
+  }
+}
+
+.account-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-pill);
+  object-fit: cover;
+  background: var(--primary);
+  color: var(--on-primary);
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.75rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
 .pro-active-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: var(--text-sm);
   font-weight: 500;
   color: var(--semantic-success);
@@ -1002,6 +1044,18 @@ h3 {
   flex-wrap: wrap;
 }
 
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
 .input {
   background: var(--surface-1);
   border: 1px solid var(--hairline);
@@ -1137,6 +1191,60 @@ h3 {
   border-top: 1px solid var(--hairline);
   font-size: var(--text-sm);
   color: var(--ink-subtle);
+}
+
+/* Profile & Google Sign-In */
+.google-btn-slot {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+
+.profile-header-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.profile-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.profile-avatar-lg {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-pill);
+  object-fit: cover;
+  background: var(--primary);
+  color: var(--on-primary);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.profile-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.profile-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
 }
 
 /* Modals */
@@ -1362,14 +1470,20 @@ h3 {
   .nav-actions {
     height: 52px;
     margin-left: auto;
+    gap: 6px;
   }
   .nav-actions .text-action {
     display: none;
   }
   .nav-actions .btn {
     min-height: 40px;
-    padding: 0 12px;
+    padding: 0 10px;
     font-size: var(--text-sm);
+  }
+  .account-pill-name {
+    max-width: 74px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .nav-links {
     order: 3;

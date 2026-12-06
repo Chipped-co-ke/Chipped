@@ -77,6 +77,9 @@ const state = {
   changelog: [],
   refId: readStore("chipped_ref_id", ""),
   phone: readStore("chipped_phone", ""),
+  user: null,
+  googleClientId: "",
+  postSignInAction: null,
   gw: null,
   deadline: "",
   priceKes: 20,
@@ -139,7 +142,7 @@ function renderPlayerCard(p, opts = {}) {
   if (isLocked && isGatingOff()) return "";
 
   if (isLocked) {
-    return `<button type="button" class="pitch-card locked" onclick="openPayModal()" aria-label="Unlock Pro pick">
+    return `<button type="button" class="pitch-card locked" onclick="onUnlockPro()" aria-label="Unlock Pro pick">
       <span class="kit-wrap">
         ${renderKitSvg("", false, true)}
         <span class="kit-lock-badge">${lockIconSvg()}</span>
@@ -252,7 +255,7 @@ function renderProBanner() {
   return `<div class="notice-strip">
     <p>Unlock Gameweek ${esc(state.gw ?? "")} picks · <strong>KES ${esc(state.priceKes)}</strong></p>
     <div class="notice-actions">
-      <button type="button" class="btn btn-primary" onclick="openPayModal()"><span>Unlock · KES ${esc(state.priceKes)}</span></button>
+      <button type="button" class="btn btn-primary" onclick="onUnlockPro()"><span>Unlock · KES ${esc(state.priceKes)}</span></button>
     </div>
   </div>`;
 }
@@ -261,7 +264,7 @@ function renderProFeatureLock() {
   if (isGatingOff()) return "";
   return `<div class="lock-row">
     <span class="lock-row-label">${lockIconSvg()}<span>Full list in Pro</span></span>
-    <button type="button" class="text-action" onclick="openPayModal()">Unlock</button>
+    <button type="button" class="text-action" onclick="onUnlockPro()">Unlock</button>
   </div>`;
 }
 
@@ -314,6 +317,19 @@ function updateNavScrollMask() {
   nav.classList.toggle("at-end", nav.scrollLeft >= maxScroll - 4);
 }
 
+function userInitial(u) {
+  const src = (u?.name || u?.email || "C").trim();
+  return src.charAt(0).toUpperCase() || "C";
+}
+
+function renderAvatarHtml(u, large = false) {
+  const cls = large ? "profile-avatar-lg" : "account-avatar";
+  if (u?.avatar_url) {
+    return `<img src="${esc(u.avatar_url)}" alt="" class="${cls}" referrerpolicy="no-referrer" />`;
+  }
+  return `<span class="${cls}" aria-hidden="true">${esc(userInitial(u))}</span>`;
+}
+
 function syncChrome() {
   applyTheme(getTheme());
   const gwBadge = document.getElementById("topGwBadge");
@@ -326,16 +342,24 @@ function syncChrome() {
 
   const navActions = document.getElementById("navActions");
   if (navActions) {
+    const firstName = state.user?.name ? state.user.name.split(" ")[0] : (state.user?.email || "Account");
+    const accountBtn = state.user
+      ? `<button type="button" class="account-pill" onclick="renderView('account')" aria-label="Open profile and account settings">
+          ${renderAvatarHtml(state.user, false)}
+          <span class="account-pill-name">${esc(firstName)}</span>
+        </button>`
+      : `<button type="button" class="btn btn-secondary" onclick="openSignInModal()">Sign in</button>`;
+
+    let rightStatus = "";
     if (state.freeMode && !state.isPro) {
-      navActions.innerHTML = `<span class="status-chip-free">Free this week</span>`;
+      rightStatus = `<span class="status-chip-free">Free this week</span>`;
     } else if (state.isPro) {
-      navActions.innerHTML = `<span class="pro-active-label num">Pro active${state.phone ? ` · +${esc(state.phone)}` : ""}</span>`;
+      rightStatus = `<span class="pro-active-label num">Pro active</span>`;
     } else {
-      navActions.innerHTML = `
-        <button type="button" class="text-action" onclick="openRestoreModal()">Paid number</button>
-        <button type="button" class="btn btn-primary" onclick="openPayModal()"><span>Unlock<span class="unlock-kes-suffix"> · KES ${esc(state.priceKes)}</span></span></button>
-      `;
+      rightStatus = `<button type="button" class="btn btn-primary" onclick="onUnlockPro()"><span>Unlock<span class="unlock-kes-suffix"> · KES ${esc(state.priceKes)}</span></span></button>`;
     }
+
+    navActions.innerHTML = `${accountBtn}${rightStatus}`;
   }
 
   document.querySelectorAll("[data-route]").forEach((link) => {
@@ -377,8 +401,31 @@ function normalizeDashboardPayload(raw) {
   };
 }
 
+async function loadAuthSession() {
+  try {
+    const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return;
+    const data = await safeJson(res);
+    if (data.google_client_id) state.googleClientId = data.google_client_id;
+    if (data.authenticated && data.user) {
+      state.user = data.user;
+      if (data.user.phone && !state.phone) {
+        state.phone = data.user.phone;
+        writeStore("chipped_phone", state.phone);
+      }
+      if (data.user.team_id && !state.teamId) {
+        state.teamId = String(data.user.team_id);
+        writeStore("chipped_team_id", state.teamId);
+      }
+      if (data.is_pro) state.isPro = true;
+    } else {
+      state.user = null;
+    }
+  } catch (_) {}
+}
+
 async function loadDashboard() {
-  const res = await fetch(`/api/dashboard${authQuery()}`, { cache: "no-store" });
+  const res = await fetch(`/api/dashboard${authQuery()}`, { credentials: "same-origin", cache: "no-store" });
   if (!res.ok) throw new Error(`Dashboard request failed (${res.status})`);
   const raw = await safeJson(res);
   const data = normalizeDashboardPayload(raw);
@@ -388,13 +435,15 @@ async function loadDashboard() {
   state.priceKes = Number(data.price_kes || 20);
   state.isPro = Boolean(data.is_pro);
   state.freeMode = Boolean(data.free_mode || data.is_free);
+  if (data.google_client_id) state.googleClientId = data.google_client_id;
+  if (data.user && !state.user) state.user = data.user;
   syncChrome();
   return state.dashboard;
 }
 
 async function loadPlayersPool() {
   try {
-    const res = await fetch(`/api/players${authQuery()}`, { cache: "no-store" });
+    const res = await fetch(`/api/players${authQuery()}`, { credentials: "same-origin", cache: "no-store" });
     if (!res.ok) return state.playersPool;
     const data = await safeJson(res);
     state.playersPool = Array.isArray(data.players) ? data.players : [];
@@ -449,7 +498,7 @@ function renderPlayerTable(rows, emptyMsg = "No players match.", limit = 5) {
     const subParts = [p.team, p.pos, p.opp ? `vs ${p.opp}` : ""].filter(Boolean).join(" · ");
 
     if (isLocked) {
-      return `<tr${extraAttr} onclick="openPayModal()" style="cursor:pointer;">
+      return `<tr${extraAttr} onclick="onUnlockPro()" style="cursor:pointer;">
         <td><span class="locked-cell-label">${lockIconSvg()}<span>Pro pick</span></span></td>
         <td class="col-club">-</td>
         <td class="col-pos">-</td>
@@ -547,7 +596,7 @@ function renderMyTeamHtml(mt) {
         <thead><tr><th>League</th><th class="num">Your rank</th><th class="num">Standings</th></tr></thead>
         <tbody>${leagues.map((lg) => `<tr>
           <td><span class="p-name-cell">${esc(lg.name)}</span></td>
-          <td class="num">#${esc(lg.rank ?? "-")}</td>
+          <td class="num">#${esc(lg.rank ?? lg.entry_rank ?? "-")}</td>
           <td class="num"><button type="button" class="text-action" onclick="inspectLeague(${Number(lg.id)})">View table</button></td>
         </tr>`).join("")}</tbody>
       </table></div>`
@@ -599,8 +648,8 @@ function renderMyTeamHtml(mt) {
     </div>
     <p class="body-muted">${esc(chip.reason || "")}</p>
     <div class="chip-summary">
-      <div><strong>Available chips:</strong> ${(Array.isArray(chip.available) ? chip.available : []).map((c) => esc(c.code)).join(", ") || "None"}</div>
-      <div><strong>Used chips:</strong> ${(Array.isArray(chip.used) ? chip.used : []).map((c) => `${esc(c.code)} (GW${esc(c.event)})`).join(", ") || "None"}</div>
+      <div><strong>Available chips:</strong> ${(Array.isArray(chip.available) ? chip.available : []).map((c) => esc(c.code || c)).join(", ") || "None"}</div>
+      <div><strong>Used chips:</strong> ${(Array.isArray(chip.used) ? chip.used : []).map((c) => `${esc(c.code || c.chip)} (GW${esc(c.event || c.gw)})`).join(", ") || "None"}</div>
     </div>
   </section>
 
@@ -632,16 +681,26 @@ async function analyzeMyTeam(teamIdVal) {
   if (box) box.innerHTML = `<section class="section-block"><p class="body-muted">Analysing FPL squad #${esc(tid)}...</p></section>`;
 
   try {
-    const res = await fetch(`/api/my-team/${tid}${authQuery()}`, { cache: "no-store" });
+    const res = await fetch(`/api/my-team/${tid}${authQuery()}`, { credentials: "same-origin", cache: "no-store" });
     const data = await safeJson(res);
+    if (res.status === 401) {
+      if (box) {
+        box.innerHTML = `<section class="section-block">
+          <p class="body-muted">Sign in with Google to audit your FPL squad, transfer moves, and chip strategy.</p>
+          <button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="openSignInModal(() => analyzeMyTeam(${tid}))">Continue with Google</button>
+        </section>`;
+      }
+      openSignInModal(() => analyzeMyTeam(tid));
+      return;
+    }
     if (!res.ok || data.ok === false) {
       if (box) {
         box.innerHTML = `<section class="section-block">
           <p class="body-muted">${esc(data.detail || data.error || "Could not load squad.")}</p>
-          ${data.locked ? `<button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="openPayModal()"><span>Unlock · KES ${esc(state.priceKes)}</span></button>` : ""}
+          ${data.locked ? `<button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="onUnlockPro()"><span>Unlock · KES ${esc(state.priceKes)}</span></button>` : ""}
         </section>`;
       }
-      if (data.locked) openPayModal();
+      if (data.locked) onUnlockPro();
       return;
     }
     state.myTeam = data;
@@ -671,12 +730,12 @@ async function inspectLeague(leagueId) {
     : (tidParam ? `?${tidParam}` : "");
 
   try {
-    const res = await fetch(`/api/league/${leagueId}${qs}`, { cache: "no-store" });
+    const res = await fetch(`/api/league/${leagueId}${qs}`, { credentials: "same-origin", cache: "no-store" });
     const data = await safeJson(res);
     if (!res.ok || data.ok === false) {
       box.innerHTML = `<div class="lock-row">
         <span class="lock-row-label">${lockIconSvg()}<span>Full list in Pro</span></span>
-        <button type="button" class="text-action" onclick="openPayModal()">Unlock</button>
+        <button type="button" class="text-action" onclick="onUnlockPro()">Unlock</button>
       </div>`;
       return;
     }
@@ -702,6 +761,224 @@ async function inspectLeague(leagueId) {
   }
 }
 
+/* Auth & Profile Gates */
+function onRateMyTeam() {
+  if (!state.user) {
+    openSignInModal(() => renderView("my-team"));
+    return;
+  }
+  renderView("my-team");
+}
+
+function onUnlockPro() {
+  if (!state.user) {
+    openSignInModal(() => openPayModal());
+    return;
+  }
+  openPayModal();
+}
+
+function renderGoogleSignInButton() {
+  const slot = document.getElementById("googleSignInSlot");
+  const statusEl = document.getElementById("signInStatus");
+  if (!slot) return;
+
+  if (!state.googleClientId) {
+    slot.innerHTML = `<button type="button" class="btn btn-secondary btn-full" onclick="openPayModal()">Continue without Google (M-Pesa only)</button>`;
+    if (statusEl) statusEl.textContent = "Google Sign-In is not configured on this server yet.";
+    return;
+  }
+
+  if (window.google?.accounts?.id) {
+    slot.innerHTML = "";
+    window.google.accounts.id.initialize({
+      client_id: state.googleClientId,
+      callback: handleGoogleCredential,
+    });
+    window.google.accounts.id.renderButton(slot, {
+      theme: getTheme() === "light" ? "outline" : "filled_black",
+      size: "large",
+      width: 340,
+      text: "continue_with",
+    });
+  } else {
+    slot.innerHTML = `<p class="body-muted">Loading Google Sign-In...</p>`;
+    setTimeout(renderGoogleSignInButton, 300);
+  }
+}
+
+async function handleGoogleCredential(response) {
+  const statusEl = document.getElementById("signInStatus");
+  if (statusEl) {
+    statusEl.style.color = "var(--primary-hover)";
+    statusEl.textContent = "Signing you in...";
+  }
+  try {
+    const res = await fetch("/api/auth/google", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: response?.credential || "",
+        phone: state.phone || "",
+        ref_id: state.refId || "",
+        team_id: state.teamId || "",
+      }),
+    });
+    const data = await safeJson(res);
+    if (!res.ok || !data.user) {
+      if (statusEl) {
+        statusEl.style.color = "var(--ink-muted)";
+        statusEl.textContent = data.detail || data.error || "Google sign-in failed. Please try again.";
+      }
+      return;
+    }
+
+    state.user = data.user;
+    if (data.user.phone) {
+      state.phone = data.user.phone;
+      writeStore("chipped_phone", state.phone);
+    }
+    if (data.user.team_id) {
+      state.teamId = String(data.user.team_id);
+      writeStore("chipped_team_id", state.teamId);
+    }
+    if (data.is_pro) state.isPro = true;
+
+    const nextAction = state.postSignInAction;
+    state.postSignInAction = null;
+    closeModals();
+    await loadDashboard();
+    syncChrome();
+
+    if (typeof nextAction === "function") {
+      await nextAction();
+    } else {
+      await renderView(state.view, false);
+    }
+  } catch (_) {
+    if (statusEl) {
+      statusEl.style.color = "var(--ink-muted)";
+      statusEl.textContent = "Network error during Google sign-in.";
+    }
+  }
+}
+
+async function saveProfileSettings(ev) {
+  if (ev) ev.preventDefault();
+  const phoneInput = document.getElementById("profilePhoneInput");
+  const teamInput = document.getElementById("profileTeamIdInput");
+  const statusEl = document.getElementById("profileSaveStatus");
+  const phoneVal = (phoneInput?.value || "").trim();
+  const teamVal = (teamInput?.value || "").trim();
+
+  if (statusEl) {
+    statusEl.style.color = "var(--primary-hover)";
+    statusEl.textContent = "Saving profile...";
+  }
+
+  try {
+    const res = await fetch("/api/auth/profile", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phone: phoneVal,
+        team_id: teamVal ? Number(teamVal) : null,
+      }),
+    });
+    const data = await safeJson(res);
+    if (!res.ok || data.ok === false) {
+      if (statusEl) {
+        statusEl.style.color = "var(--ink-muted)";
+        statusEl.textContent = data.detail || data.error || "Could not save profile.";
+      }
+      return;
+    }
+
+    if (data.user) state.user = data.user;
+    state.phone = data.user?.phone || phoneVal;
+    state.teamId = data.user?.team_id ? String(data.user.team_id) : teamVal;
+    writeStore("chipped_phone", state.phone);
+    writeStore("chipped_team_id", state.teamId);
+    if (typeof data.is_pro === "boolean") state.isPro = data.is_pro;
+
+    await loadDashboard();
+    syncChrome();
+    if (statusEl) {
+      statusEl.style.color = "var(--semantic-success)";
+      statusEl.textContent = "Profile saved and synced across your account.";
+    }
+    if (state.view === "account") {
+      await renderView("account", false);
+    }
+  } catch (_) {
+    if (statusEl) {
+      statusEl.style.color = "var(--ink-muted)";
+      statusEl.textContent = "Network error while saving profile.";
+    }
+  }
+}
+
+async function signOutUser() {
+  try {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+  } catch (_) {}
+  state.user = null;
+  state.myTeam = null;
+  await loadDashboard();
+  syncChrome();
+  closeModals();
+  if (state.view === "account") {
+    await renderView("hub", true);
+  } else {
+    await renderView(state.view, false);
+  }
+}
+
+function renderProfileFormHtml() {
+  const u = state.user;
+  if (!u) {
+    return `<p class="body-muted">Sign in with Google to save your M-Pesa number, default FPL Team ID, and cross-device Pro access.</p>
+      <button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="openSignInModal()">Continue with Google</button>`;
+  }
+
+  const proBadge = state.isPro
+    ? `<span class="pro-active-label">GW ${esc(state.gw ?? "")} Pro active</span>`
+    : state.freeMode
+      ? `<span class="status-chip-free">Free this week</span>`
+      : `<button type="button" class="btn btn-primary" onclick="openPayModal()"><span>Unlock · KES ${esc(state.priceKes)}</span></button>`;
+
+  return `<div class="profile-header-card">
+      <div class="profile-identity">
+        ${renderAvatarHtml(u, true)}
+        <div>
+          <h3>${esc(u.name || "Chipped Manager")}</h3>
+          <span class="meta-inline">${esc(u.email || "")}</span>
+        </div>
+      </div>
+      <div>${proBadge}</div>
+    </div>
+
+    <form onsubmit="saveProfileSettings(event)" class="modal-form" style="margin-top:14px;">
+      <div class="field-group">
+        <label for="profilePhoneInput" class="field-label">Linked M-Pesa Number (2547... / 07...)</label>
+        <input id="profilePhoneInput" class="input" type="tel" inputmode="tel" autocomplete="tel" placeholder="07XX XXX XXX" value="${esc(u.phone || state.phone || "")}" />
+      </div>
+      <div class="field-group">
+        <label for="profileTeamIdInput" class="field-label">Default FPL Team ID</label>
+        <input id="profileTeamIdInput" class="input" type="number" inputmode="numeric" placeholder="e.g. 123456" value="${esc(u.team_id || state.teamId || "")}" />
+      </div>
+      <button type="submit" class="btn btn-primary">Save profile</button>
+    </form>
+    <p id="profileSaveStatus" class="status-note" role="status" aria-live="polite"></p>
+
+    <div class="profile-actions-row">
+      <button type="button" class="text-action" onclick="openRestoreModal()">Verify paid M-Pesa number</button>
+      <button type="button" class="btn btn-secondary" onclick="signOutUser()">Sign out</button>
+    </div>`;
+}
+
 async function renderView(viewName, push = true) {
   const pathMap = {
     hub: "/",
@@ -714,6 +991,7 @@ async function renderView(viewName, push = true) {
     "my-team": "/my-team",
     accuracy: "/accuracy",
     cup: "/cup",
+    account: "/account",
     "how-it-works": "/how-it-works",
     privacy: "/privacy",
     terms: "/terms",
@@ -764,7 +1042,7 @@ async function renderView(viewName, push = true) {
         </div>
         <div class="stage-meta">
           <span class="deadline-readout num">Deadline: <strong id="gwCountdown">Loading...</strong></span>
-          <button type="button" class="btn btn-primary" onclick="renderView('my-team')">Rate my team</button>
+          <button type="button" class="btn btn-primary" onclick="onRateMyTeam()">Rate my team</button>
         </div>
       </section>
 
@@ -872,7 +1150,7 @@ async function renderView(viewName, push = true) {
       ${fxShowMore}
     </section>`;
   } else if (state.view === "my-team") {
-    const savedTid = readStore("chipped_team_id", state.teamId || "");
+    const savedTid = String(state.user?.team_id || readStore("chipped_team_id", state.teamId || ""));
     main.innerHTML = `<section class="section-block">
       <div class="section-header">
         <h2>Rate my team and transfer planner</h2>
@@ -888,6 +1166,14 @@ async function renderView(viewName, push = true) {
     if (savedTid) {
       await analyzeMyTeam(savedTid);
     }
+  } else if (state.view === "account") {
+    main.innerHTML = `<section class="section-block">
+      <div class="section-header">
+        <h2>Account &amp; Profile</h2>
+        <span class="meta-inline">Cross-device Pro &amp; FPL Team ID</span>
+      </div>
+      ${renderProfileFormHtml()}
+    </section>`;
   } else if (state.view === "accuracy") {
     const acc = await loadAccuracy();
     const hist = Array.isArray(acc?.history) ? acc.history : [];
@@ -925,22 +1211,22 @@ async function renderView(viewName, push = true) {
     main.innerHTML = `<section class="section-block">
       <div class="section-header"><h2>Chipped Pro Cup and mini-leagues</h2></div>
       <p class="body-muted" style="margin-bottom:14px;">Inspect live classic mini-league standings and weekly Gameweek scores for your squad.</p>
-      <button type="button" class="btn btn-primary" onclick="renderView('my-team')">Check my mini-leagues</button>
+      <button type="button" class="btn btn-primary" onclick="onRateMyTeam()">Check my mini-leagues</button>
     </section>`;
   } else if (state.view === "how-it-works") {
     main.innerHTML = `<section class="section-block">
       <div class="section-header"><h2>How Chipped works</h2></div>
       <ol class="body-list">
         <li><strong>Live FPL sync and xPts projections:</strong> Pulls player form, fixture difficulty ratings (FDR), and injury availability to rank expected points.</li>
-        <li><strong>Unlock Gameweek Pro (KES ${esc(state.priceKes)}):</strong> Send an M-Pesa prompt for the active Gameweek with zero passwords or account signups.</li>
-        <li><strong>Restore anytime:</strong> Paid on another device or cleared your browser? Select Paid number to restore access for the active Gameweek.</li>
+        <li><strong>Sign in with Google &amp; unlock Gameweek Pro (KES ${esc(state.priceKes)}):</strong> Send an M-Pesa prompt for the active Gameweek and link your pass to your account across devices.</li>
+        <li><strong>Restore anytime:</strong> Paid on another device or cleared your browser? Open Restore paid number in your profile or footer to verify access for the active Gameweek.</li>
       </ol>
       <p class="attribution-note">${esc(dash.attribution || "Data sourced from the official Fantasy Premier League API. Independent tool, not affiliated with the Premier League.")}</p>
     </section>`;
   } else if (state.view === "privacy") {
     main.innerHTML = `<section class="section-block">
       <div class="section-header"><h2>Privacy policy</h2></div>
-      <p class="body-muted">Chipped requires no accounts and no passwords. Your M-Pesa number is used solely to initiate your Gameweek payment prompt and restore active Pro access, and public FPL Team IDs are queried only to display public squad and league data.</p>
+      <p class="body-muted">Chipped uses Google Sign-In solely to identify your profile, link your M-Pesa Gameweek Pro pass across devices, and store your optional FPL Team ID. Public FPL Team IDs are queried only to display public squad and league data.</p>
     </section>`;
   } else if (state.view === "terms") {
     main.innerHTML = `<section class="section-block">
@@ -965,6 +1251,27 @@ async function renderView(viewName, push = true) {
       </div>`).join("")}
     </section>`;
   }
+}
+
+function openSignInModal(afterSignIn = null) {
+  state.lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  state.postSignInAction = typeof afterSignIn === "function" ? afterSignIn : null;
+  const m = document.getElementById("signInModal");
+  if (m) m.classList.add("open");
+  const statusEl = document.getElementById("signInStatus");
+  if (statusEl) {
+    statusEl.style.color = "";
+    statusEl.textContent = "";
+  }
+  renderGoogleSignInButton();
+}
+
+function openProfileModal() {
+  state.lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const body = document.getElementById("profileModalBody");
+  if (body) body.innerHTML = renderProfileFormHtml();
+  const m = document.getElementById("profileModal");
+  if (m) m.classList.add("open");
 }
 
 function openPayModal() {
@@ -1013,6 +1320,22 @@ function closeModals() {
   state.lastModalTrigger = null;
 }
 
+async function attachPassToSignedInUser() {
+  if (!state.user) return;
+  try {
+    await fetch("/api/pay/attach", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phone: state.phone || "",
+        ref_id: state.refId || "",
+        gw: state.gw,
+      }),
+    });
+  } catch (_) {}
+}
+
 async function submitStkPush(ev) {
   if (ev) ev.preventDefault();
   const phoneEl = document.getElementById("payPhone");
@@ -1026,6 +1349,7 @@ async function submitStkPush(ev) {
   try {
     const res = await fetch("/api/pay/stk-push", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone, gw: state.gw }),
     });
@@ -1046,6 +1370,7 @@ async function submitStkPush(ev) {
     if (data.status === "paid" || data.paid) {
       state.isPro = true;
       state.confirmNotice = data.message || `GW ${state.gw} Pro unlocked for +${state.phone}.`;
+      await attachPassToSignedInUser();
       if (statusEl) {
         statusEl.style.color = "var(--semantic-success)";
         statusEl.textContent = `Confirmed! ${state.confirmNotice}`;
@@ -1072,13 +1397,17 @@ async function submitStkPush(ev) {
         statusEl.textContent = `M-Pesa prompt sent to +${state.phone}. Checking payment confirmation (${tries}/24)...`;
       }
       try {
-        const sRes = await fetch(`/api/pay/status/${encodeURIComponent(state.refId)}?phone=${encodeURIComponent(state.phone)}`, { cache: "no-store" });
+        const sRes = await fetch(`/api/pay/status/${encodeURIComponent(state.refId)}?phone=${encodeURIComponent(state.phone)}`, {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
         const sData = await safeJson(sRes);
         if (sData.unlocked || sData.paid) {
           clearInterval(state.pollTimer);
           state.pollTimer = null;
           state.isPro = true;
           state.confirmNotice = `Payment confirmed for +${state.phone}. GW ${state.gw} Pro is now active.`;
+          await attachPassToSignedInUser();
           if (statusEl) {
             statusEl.style.color = "var(--semantic-success)";
             statusEl.textContent = `Payment confirmed! Unlocking GW ${state.gw} Pro...`;
@@ -1094,7 +1423,7 @@ async function submitStkPush(ev) {
           state.pollTimer = null;
           if (statusEl) {
             statusEl.style.color = "var(--ink-muted)";
-            statusEl.textContent = "Confirmation timed out. If you entered your M-Pesa PIN, select Paid number to verify and unlock.";
+            statusEl.textContent = "Confirmation timed out. If you entered your M-Pesa PIN, open Restore paid number to verify and unlock.";
           }
         }
       } catch (_) {}
@@ -1120,6 +1449,7 @@ async function submitRestorePhone(ev) {
   try {
     const res = await fetch("/api/pay/restore-phone", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone, gw: state.gw }),
     });
@@ -1138,6 +1468,7 @@ async function submitRestorePhone(ev) {
     state.confirmNotice = data.message || `Pro access restored for +${state.phone} (GW ${state.gw}).`;
     writeStore("chipped_phone", state.phone);
     if (state.refId) writeStore("chipped_ref_id", state.refId);
+    await attachPassToSignedInUser();
     if (statusEl) {
       statusEl.style.color = "var(--semantic-success)";
       statusEl.textContent = `Confirmed! ${state.confirmNotice}`;
@@ -1216,6 +1547,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     "/my-team": "my-team",
     "/accuracy": "accuracy",
     "/cup": "cup",
+    "/account": "account",
     "/how-it-works": "how-it-works",
     "/privacy": "privacy",
     "/terms": "terms",
@@ -1223,6 +1555,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     "/changelog": "changelog",
   };
   const initialView = reverseMap[p] || "hub";
+  await loadAuthSession();
   try {
     await loadDashboard();
   } catch (_) {}
