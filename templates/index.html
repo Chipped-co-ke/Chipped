@@ -106,7 +106,7 @@
       <p class="body-muted">Enter your Safaricom M-Pesa number to unlock full Best XI picks, differentials, captain rankings, and Rate My Team transfer plans for <strong data-price-kes>KES 20</strong>.</p>
       <form onsubmit="submitStkPush(event)" class="modal-form">
         <label for="payPhone" class="sr-only">M-Pesa Phone Number</label>
-        <input id="payPhone" class="input" type="tel" inputmode="tel" placeholder="07XX XXX XXX" required />
+        <input id="payPhone" class="input" type="tel" inputmode="tel" autocomplete="tel" placeholder="07XX XXX XXX" required />
         <button type="submit" class="btn btn-primary btn-full">Send M-Pesa prompt · <span data-price-kes>KES 20</span></button>
       </form>
       <p id="payStatus" class="status-note" role="status" aria-live="polite"></p>
@@ -126,7 +126,7 @@
       <p class="body-muted">Already paid for this Gameweek? Enter the M-Pesa number you used to restore Pro access immediately.</p>
       <form onsubmit="submitRestorePhone(event)" class="modal-form">
         <label for="restorePhone" class="sr-only">Paid M-Pesa Phone Number</label>
-        <input id="restorePhone" class="input" type="tel" inputmode="tel" placeholder="07XX XXX XXX" required />
+        <input id="restorePhone" class="input" type="tel" inputmode="tel" autocomplete="tel" placeholder="07XX XXX XXX" required />
         <button type="submit" class="btn btn-primary btn-full">Verify and restore Pro</button>
       </form>
       <p id="restoreStatus" class="status-note" role="status" aria-live="polite"></p>
