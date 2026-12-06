@@ -12,10 +12,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import requests
-from fastapi import FastAPI, Header, HTTPException, Path as ApiPath, Request
+from fastapi import FastAPI, Header, HTTPException, Path as ApiPath, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
 from pydantic import BaseModel
 
 import database as db
@@ -33,6 +35,10 @@ SITE_URL = os.getenv("SITE_URL", "https://chipped.co.ke").rstrip("/")
 PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "DEMO").strip().upper()
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
 UNLOCK_PRICE_KES = int(os.getenv("UNLOCK_PRICE_KES", "20"))
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "chipped_session").strip()
+SESSION_TTL_SEC = int(os.getenv("SESSION_TTL_SEC", str(86400 * 14)))
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").strip().lower() in {"1", "true", "yes"}
 SUPPORT_EMAIL = os.getenv("SUPPORT_EMAIL", "support@chipped.co.ke").strip()
 SUPPORT_WHATSAPP = os.getenv("SUPPORT_WHATSAPP", "").strip()
 SUPPORT_X_URL = os.getenv("SOCIAL_X_URL", os.getenv("SUPPORT_X_URL", "")).strip()
@@ -58,6 +64,7 @@ SHELL_PATHS = {
     "/how-it-works",
     "/privacy",
     "/changelog",
+    "/account",
 }
 
 SEO_META: Dict[str, tuple[str, str]] = {
@@ -71,9 +78,10 @@ SEO_META: Dict[str, tuple[str, str]] = {
     "/my-team": ("Rate My Team & Transfer Planner — Chipped FPL", "Audit your FPL squad, grade positions, plan transfers, and check chip strategy."),
     "/accuracy": ("Captain Pick Track Record — Chipped FPL", "Transparent pre-deadline captain projections compared against settled FPL points."),
     "/cup": ("Chipped Pro Cup & Mini-Leagues — Chipped FPL", "Track mini-league standings and weekly Pro performance."),
-    "/how-it-works": ("How Chipped Works — Chipped FPL", "Learn how xPts projections, zero-login M-Pesa unlocks, and phone restore work."),
-    "/privacy": ("Privacy Policy — Chipped FPL", "Zero-login privacy commitment for Chipped FPL."),
+    "/how-it-works": ("How Chipped Works — Chipped FPL", "Learn how xPts projections, M-Pesa unlocks, accounts, and phone restore work."),
+    "/privacy": ("Privacy Policy — Chipped FPL", "Privacy policy and session/data handling for Chipped FPL."),
     "/changelog": ("Changelog — Chipped FPL", "Latest model, UI, and feature updates for Chipped FPL."),
+    "/account": ("Account & Profile — Chipped FPL", "Manage your Google Sign-In profile, saved FPL Team ID, and linked M-Pesa phone number."),
 }
 
 STATE: Dict[str, Any] = {
@@ -139,6 +147,68 @@ def _allow_rate(bucket: str, limit: int, window_sec: int) -> bool:
     return True
 
 
+def _session_cookie_token(request: Optional[Request]) -> Optional[str]:
+    if not request:
+        return None
+    token = (request.cookies.get(SESSION_COOKIE_NAME) or "").strip()
+    return token or None
+
+
+def _get_signed_in_user(request: Optional[Request]) -> Optional[dict]:
+    token = _session_cookie_token(request)
+    if not token or not hasattr(db, "get_user_by_token"):
+        return None
+    try:
+        return db.get_user_by_token(token)
+    except Exception as exc:
+        logger.warning("Session lookup error: %s", exc)
+        return None
+
+
+def _require_signed_in_user(request: Request) -> dict:
+    user = _get_signed_in_user(request)
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail="Please sign in with Google to use Rate My Team or manage Pro access.",
+        )
+    return user
+
+
+def _set_session_cookie(response: Response, token: str, max_age: int = SESSION_TTL_SEC) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        path="/",
+    )
+
+
+def _clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        path="/",
+    )
+
+
+def _verify_google_id_token_sync(credential: str) -> Dict[str, Any]:
+    if not GOOGLE_CLIENT_ID:
+        raise ValueError("GOOGLE_CLIENT_ID is not configured on the server.")
+    req = google_requests.Request()
+    info = google_id_token.verify_oauth2_token(credential, req, GOOGLE_CLIENT_ID)
+    if info.get("iss") not in {"accounts.google.com", "https://accounts.google.com"}:
+        raise ValueError("Invalid token issuer.")
+    if not info.get("sub"):
+        raise ValueError("Missing Google subject identifier.")
+    return info
+
+
 def _set_cached_pro(gw: int, phone_254: str = "", ref_id: str = "") -> None:
     exp = time.time() + 7 * 86400
     if phone_254:
@@ -181,13 +251,18 @@ def _is_valid_paystack_tx(tx: Dict[str, Any], gw: int, expected_phone: str = "")
     return True
 
 
-def verify_paystack_ref(ref_id: str, gw: int, expected_phone: str = "") -> bool:
+def verify_paystack_ref(ref_id: str, gw: int, expected_phone: str = "", user_id: Optional[int] = None) -> bool:
     parsed = _parse_ref(ref_id)
     if not parsed or parsed[0] != gw:
         return False
     if expected_phone and parsed[1] != expected_phone:
         return False
     if _is_cached_pro(gw, phone_254=parsed[1], ref_id=ref_id):
+        if user_id and hasattr(db, "mark_payment_paid"):
+            try:
+                db.mark_payment_paid(ref_id, user_id=user_id)
+            except Exception:
+                pass
         return True
     if PAYMENT_PROVIDER != "PAYSTACK" or not PAYSTACK_SECRET_KEY:
         return False
@@ -202,7 +277,7 @@ def verify_paystack_ref(ref_id: str, gw: int, expected_phone: str = "") -> bool:
             _set_cached_pro(gw, phone_254=parsed[1], ref_id=ref_id)
             if hasattr(db, "mark_payment_paid"):
                 try:
-                    db.mark_payment_paid(ref_id)
+                    db.mark_payment_paid(ref_id, user_id=user_id)
                 except Exception:
                     pass
             return True
@@ -211,7 +286,7 @@ def verify_paystack_ref(ref_id: str, gw: int, expected_phone: str = "") -> bool:
     return False
 
 
-def verify_paystack_phone(phone_254: str, gw: int) -> Optional[str]:
+def verify_paystack_phone(phone_254: str, gw: int, user_id: Optional[int] = None) -> Optional[str]:
     if not phone_254:
         return None
     if _is_cached_pro(gw, phone_254=phone_254):
@@ -230,7 +305,7 @@ def verify_paystack_phone(phone_254: str, gw: int) -> Optional[str]:
                 _set_cached_pro(gw, phone_254=phone_254, ref_id=ref)
                 if hasattr(db, "mark_payment_paid"):
                     try:
-                        db.mark_payment_paid(ref)
+                        db.mark_payment_paid(ref, user_id=user_id)
                     except Exception:
                         pass
                 return ref
@@ -239,9 +314,31 @@ def verify_paystack_phone(phone_254: str, gw: int) -> Optional[str]:
     return None
 
 
-def has_pro_access(gw: int, ref_id: Optional[str] = None, phone: Optional[str] = None) -> bool:
-    norm_phone = normalize_ke_phone(phone or "")
+def has_pro_access(
+    gw: int,
+    ref_id: Optional[str] = None,
+    phone: Optional[str] = None,
+    user: Optional[dict] = None,
+    require_session: bool = False,
+) -> bool:
+    if require_session and not user:
+        return False
+
+    user_id = int(user["id"]) if user and user.get("id") is not None else None
+    linked_phone = normalize_ke_phone((user or {}).get("phone") or "")
+    norm_phone = normalize_ke_phone(phone or "") or linked_phone
     clean_ref = (ref_id or "").strip()
+
+    if user and int(user.get("paid_gw") or 0) >= int(gw):
+        return True
+
+    if linked_phone and hasattr(db, "has_paid_gw_for_phone"):
+        try:
+            if db.has_paid_gw_for_phone(linked_phone, gw):
+                _set_cached_pro(gw, phone_254=linked_phone)
+                return True
+        except Exception:
+            pass
 
     if _is_cached_pro(gw, phone_254=norm_phone, ref_id=clean_ref):
         return True
@@ -249,18 +346,19 @@ def has_pro_access(gw: int, ref_id: Optional[str] = None, phone: Optional[str] =
     if clean_ref:
         parsed = _parse_ref(clean_ref)
         if parsed and parsed[0] == gw and (not norm_phone or parsed[1] == norm_phone):
-            if verify_paystack_ref(clean_ref, gw, expected_phone=norm_phone):
+            if verify_paystack_ref(clean_ref, gw, expected_phone=norm_phone, user_id=user_id):
                 return True
             if PAYMENT_PROVIDER == "DEMO" and hasattr(db, "check_access"):
                 try:
-                    if db.check_access(None, clean_ref, gw):
+                    token = user.get("_session_token") if user else None
+                    if db.check_access(token, clean_ref, gw):
                         _set_cached_pro(gw, phone_254=parsed[1], ref_id=clean_ref)
                         return True
                 except Exception:
                     pass
 
     if norm_phone:
-        matched_ref = verify_paystack_phone(norm_phone, gw)
+        matched_ref = verify_paystack_phone(norm_phone, gw, user_id=user_id)
         if matched_ref:
             return True
 
@@ -467,7 +565,7 @@ def sync_fpl_data(force: bool = False) -> None:
     if squad.get("captain") and hasattr(db, "log_captain_pick"):
         try:
             cap = squad["captain"]
-            db.log_captain_pick(gw, cap["id"], cap["name"], cap["xpts"])
+            db.log_captain_pick(gw, cap["id"], cap["name"], cap["team"], cap["xpts"])
         except Exception:
             pass
 
@@ -546,6 +644,137 @@ async def sitemap():
     return Response(content=xml, media_type="application/xml")
 
 
+# ---- Google Auth & Profile Routes (Turso + Cookie Session) -----------------
+class GoogleAuthReq(BaseModel):
+    credential: str
+    phone: Optional[str] = None
+    fpl_team_id: Optional[int] = None
+
+
+class UpdateProfileReq(BaseModel):
+    phone: Optional[str] = None
+    fpl_team_id: Optional[int] = None
+
+
+@app.post("/api/auth/google")
+async def api_auth_google(request: Request, response: Response, body: GoogleAuthReq):
+    client_ip = _get_client_ip(request)
+    if not _allow_rate(f"auth:google:{client_ip}", limit=20, window_sec=300):
+        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Please try again shortly.")
+
+    cred = (body.credential or "").strip()
+    if not cred:
+        raise HTTPException(status_code=400, detail="Missing Google sign-in token.")
+
+    try:
+        info = await asyncio.to_thread(_verify_google_id_token_sync, cred)
+    except Exception as exc:
+        logger.warning("Google token verification failed: %s", exc)
+        raise HTTPException(status_code=401, detail="Invalid or expired Google sign-in token.")
+
+    norm_phone = normalize_ke_phone(body.phone or "") if body.phone else ""
+    if body.phone and not norm_phone:
+        raise HTTPException(status_code=400, detail="Enter a valid Kenyan mobile number (07XX or 01XX).")
+
+    team_id = body.fpl_team_id
+    if team_id is not None and not (1 <= int(team_id) <= 25_000_000):
+        raise HTTPException(status_code=400, detail="Enter a valid FPL Team ID.")
+
+    user = db.upsert_google_user(
+        google_sub=str(info.get("sub") or ""),
+        email=str(info.get("email") or ""),
+        name=str(info.get("name") or ""),
+        phone=norm_phone,
+        fpl_team_id=team_id,
+    )
+    if not user or not user.get("id"):
+        raise HTTPException(status_code=500, detail="Could not save user account.")
+
+    token, _ = db.create_session(int(user["id"]), ttl_sec=SESSION_TTL_SEC)
+    _set_session_cookie(response, token, max_age=SESSION_TTL_SEC)
+
+    await ensure_fpl_synced()
+    gw = STATE["next_gw"]
+    is_pro = has_pro_access(gw, phone=user.get("phone"), user=user, require_session=True)
+
+    return {
+        "ok": True,
+        "authenticated": True,
+        "user": user,
+        "gw": gw,
+        "is_pro": is_pro,
+    }
+
+
+@app.get("/api/auth/me")
+async def api_auth_me(request: Request):
+    await ensure_fpl_synced()
+    gw = STATE["next_gw"]
+    user = _get_signed_in_user(request)
+    if not user:
+        return {
+            "ok": True,
+            "authenticated": False,
+            "user": None,
+            "gw": gw,
+            "is_pro": False,
+            "google_client_id": GOOGLE_CLIENT_ID,
+        }
+    is_pro = has_pro_access(gw, phone=user.get("phone"), user=user, require_session=True)
+    return {
+        "ok": True,
+        "authenticated": True,
+        "user": user,
+        "gw": gw,
+        "is_pro": is_pro,
+        "google_client_id": GOOGLE_CLIENT_ID,
+    }
+
+
+@app.post("/api/auth/profile")
+async def api_auth_profile(request: Request, body: UpdateProfileReq):
+    user = _require_signed_in_user(request)
+    uid = int(user["id"])
+
+    norm_phone: Optional[str] = None
+    if body.phone is not None:
+        raw_p = body.phone.strip()
+        if raw_p == "":
+            norm_phone = ""
+        else:
+            parsed_p = normalize_ke_phone(raw_p)
+            if not parsed_p:
+                raise HTTPException(status_code=400, detail="Enter a valid Kenyan mobile number (07XX or 01XX).")
+            norm_phone = parsed_p
+
+    next_team: Optional[int] = None
+    if body.fpl_team_id is not None:
+        if not (1 <= int(body.fpl_team_id) <= 25_000_000):
+            raise HTTPException(status_code=400, detail="Enter a valid FPL Team ID.")
+        next_team = int(body.fpl_team_id)
+
+    updated = db.update_user_profile(uid, phone=norm_phone, fpl_team_id=next_team)
+    await ensure_fpl_synced()
+    gw = STATE["next_gw"]
+    is_pro = has_pro_access(gw, phone=(updated or {}).get("phone"), user=updated, require_session=True)
+
+    return {
+        "ok": True,
+        "authenticated": True,
+        "user": updated,
+        "gw": gw,
+        "is_pro": is_pro,
+    }
+
+
+@app.post("/api/auth/logout")
+async def api_auth_logout(request: Request, response: Response):
+    token = _session_cookie_token(request)
+    db.delete_session(token)
+    _clear_session_cookie(response)
+    return {"ok": True, "authenticated": False, "user": None}
+
+
 def _mask_squad_for_free(squad: Dict[str, Any]) -> Dict[str, Any]:
     starters = []
     for idx, p in enumerate(squad.get("starters") or []):
@@ -573,10 +802,11 @@ def _mask_squad_for_free(squad: Dict[str, Any]) -> Dict[str, Any]:
 
 @app.get("/api/dashboard")
 @app.get("/api/hub")
-async def api_dashboard(ref_id: Optional[str] = None, phone: Optional[str] = None):
+async def api_dashboard(request: Request, ref_id: Optional[str] = None, phone: Optional[str] = None):
     await ensure_fpl_synced()
     gw = STATE["next_gw"]
-    is_pro = has_pro_access(gw, ref_id=ref_id, phone=phone)
+    user = _get_signed_in_user(request)
+    is_pro = has_pro_access(gw, ref_id=ref_id, phone=phone, user=user, require_session=False)
     players = STATE["players"]
     raw_squad = STATE["squad"] or {"starters": [], "bench": [], "captain": None, "vice_captain": None, "xi_xpts": 0}
     squad_out = raw_squad if is_pro else _mask_squad_for_free(raw_squad)
@@ -593,6 +823,8 @@ async def api_dashboard(ref_id: Optional[str] = None, phone: Optional[str] = Non
         "deadline": STATE["deadline_time"],
         "price_kes": UNLOCK_PRICE_KES,
         "is_pro": is_pro,
+        "authenticated": bool(user),
+        "user": user,
         "optimal_xi_xpts": raw_squad.get("xi_xpts", 0),
         "top_pick": players[0] if players else None,
         "squad": squad_out,
@@ -608,10 +840,11 @@ async def api_dashboard(ref_id: Optional[str] = None, phone: Optional[str] = Non
 
 
 @app.get("/api/players")
-async def api_players(ref_id: Optional[str] = None, phone: Optional[str] = None):
+async def api_players(request: Request, ref_id: Optional[str] = None, phone: Optional[str] = None):
     await ensure_fpl_synced()
     gw = STATE["next_gw"]
-    is_pro = has_pro_access(gw, ref_id=ref_id, phone=phone)
+    user = _get_signed_in_user(request)
+    is_pro = has_pro_access(gw, ref_id=ref_id, phone=phone, user=user, require_session=False)
     players = STATE["players"]
     return {
         "ok": True,
@@ -628,13 +861,16 @@ async def api_my_team(
     ref_id: Optional[str] = None,
     phone: Optional[str] = None,
 ):
+    # Require an active signed-in session before allowing Rate My Team
+    user = _require_signed_in_user(request)
+
     client_ip = _get_client_ip(request)
     if not _allow_rate(f"myteam:{client_ip}", limit=25, window_sec=300):
         raise HTTPException(status_code=429, detail="Too many requests. Please wait a few minutes.")
 
     await ensure_fpl_synced()
     gw = STATE["next_gw"]
-    is_pro = has_pro_access(gw, ref_id=ref_id, phone=phone)
+    is_pro = has_pro_access(gw, ref_id=ref_id, phone=phone, user=user, require_session=True)
     pmap = {p["id"]: p for p in STATE["players"]}
 
     try:
@@ -767,15 +1003,17 @@ async def api_my_team(
 
 @app.get("/api/league/{league_id}")
 async def api_league(
+    request: Request,
     league_id: int = ApiPath(..., ge=1),
     team_id: Optional[int] = None,
     ref_id: Optional[str] = None,
     phone: Optional[str] = None,
 ):
+    user = _require_signed_in_user(request)
     await ensure_fpl_synced()
     gw = STATE["next_gw"]
-    if not has_pro_access(gw, ref_id=ref_id, phone=phone):
-        raise HTTPException(status_code=403, detail="Unlock Pro to inspect full mini-league standings.")
+    if not has_pro_access(gw, ref_id=ref_id, phone=phone, user=user, require_session=True):
+        raise HTTPException(status_code=403, detail="Sign in and unlock Pro to inspect full mini-league standings.")
 
     try:
         data = await asyncio.to_thread(_get_json_sync, FPL_LEAGUE_URL.format(league_id=league_id), None, 12.0)
@@ -849,13 +1087,13 @@ async def api_changelog():
         "ok": True,
         "entries": [
             {
-                "version": "v2.6",
-                "title": "Unified Frontend & Hardened M-Pesa Unlocks",
+                "version": "v2.7",
+                "title": "Turso Auth, Session Cookies & Session-Gated Rate My Team",
                 "date": "2026-12",
                 "items": [
-                    "Separated static/app.css and static/app.js for fast browser caching.",
-                    "Added strict GW and KES amount verification on Paystack callbacks and phone restore.",
-                    "Added Rate My Team positional grading, transfer planner, and mini-league standings.",
+                    "Added Google Sign-In backed by Turso with HttpOnly, Secure, SameSite=Lax session cookies.",
+                    "Required an active signed-in session before Rate My Team or attaching/verifying Pro access while keeping guest M-Pesa/restore fallbacks intact.",
+                    "Preserved Paystack verification, HMAC-SHA512 webhook checks, and IP/phone rate limits.",
                 ],
             }
         ],
@@ -870,6 +1108,11 @@ class StkPushReq(BaseModel):
 class RestorePhoneReq(BaseModel):
     phone: str
     gw: Optional[int] = None
+
+
+class AttachProReq(BaseModel):
+    ref_id: Optional[str] = None
+    phone: Optional[str] = None
 
 
 @app.post("/api/pay/stk-push")
@@ -887,13 +1130,16 @@ async def api_stk_push(request: Request, body: StkPushReq):
         raise HTTPException(status_code=429, detail="Please wait 45 seconds before requesting another M-Pesa prompt.")
     _PHONE_COOLDOWN[phone_254] = now
 
+    user = _get_signed_in_user(request)
+    user_id = int(user["id"]) if user and user.get("id") is not None else None
+
     await ensure_fpl_synced()
     gw = STATE["next_gw"]
     ref_id = f"CHIP_{gw}_{phone_254}_{int(now)}"
 
     if hasattr(db, "record_payment"):
         try:
-            db.record_payment(ref_id, None, phone_254, gw, UNLOCK_PRICE_KES)
+            db.record_payment(ref_id, user_id, phone_254, gw, UNLOCK_PRICE_KES)
         except Exception:
             pass
 
@@ -901,7 +1147,7 @@ async def api_stk_push(request: Request, body: StkPushReq):
         _set_cached_pro(gw, phone_254=phone_254, ref_id=ref_id)
         if hasattr(db, "mark_payment_paid"):
             try:
-                db.mark_payment_paid(ref_id)
+                db.mark_payment_paid(ref_id, user_id=user_id)
             except Exception:
                 pass
         return {
@@ -918,7 +1164,7 @@ async def api_stk_push(request: Request, body: StkPushReq):
         "currency": "KES",
         "reference": ref_id,
         "mobile_money": {"phone": f"+{phone_254}", "provider": "mpesa"},
-        "metadata": {"phone": phone_254, "gw": gw},
+        "metadata": {"phone": phone_254, "gw": gw, "user_id": user_id},
     }
     try:
         status_code, data = await asyncio.to_thread(
@@ -953,9 +1199,12 @@ async def api_restore_phone(request: Request, body: RestorePhoneReq):
     if not phone_254:
         raise HTTPException(status_code=400, detail="Enter a valid Kenyan mobile number (07XX or 01XX).")
 
+    user = _get_signed_in_user(request)
+    user_id = int(user["id"]) if user and user.get("id") is not None else None
+
     await ensure_fpl_synced()
     gw = STATE["next_gw"]
-    matched_ref = verify_paystack_phone(phone_254, gw)
+    matched_ref = verify_paystack_phone(phone_254, gw, user_id=user_id)
     if matched_ref:
         return {
             "ok": True,
@@ -972,11 +1221,49 @@ async def api_restore_phone(request: Request, body: RestorePhoneReq):
     }
 
 
-@app.get("/api/pay/status/{ref_id}")
-async def api_pay_status(ref_id: str, phone: Optional[str] = None):
+@app.post("/api/pay/attach")
+async def api_pay_attach(request: Request, body: AttachProReq):
+    """Require an active signed-in session before attaching/verifying Pro access on the account."""
+    user = _require_signed_in_user(request)
+    uid = int(user["id"])
+
     await ensure_fpl_synced()
     gw = STATE["next_gw"]
-    unlocked = has_pro_access(gw, ref_id=ref_id, phone=phone)
+    norm_phone = normalize_ke_phone(body.phone or "") if body.phone else normalize_ke_phone(user.get("phone") or "")
+    clean_ref = (body.ref_id or "").strip()
+
+    if body.phone and not normalize_ke_phone(body.phone):
+        raise HTTPException(status_code=400, detail="Enter a valid Kenyan mobile number (07XX or 01XX).")
+
+    verified = has_pro_access(gw, ref_id=clean_ref or None, phone=norm_phone or None, user=user, require_session=True)
+    if not verified:
+        raise HTTPException(status_code=402, detail=f"No verified GW{gw} payment found to attach.")
+
+    if norm_phone and norm_phone != (user.get("phone") or ""):
+        user = db.update_user_profile(uid, phone=norm_phone) or user
+
+    if clean_ref and hasattr(db, "mark_payment_paid"):
+        try:
+            db.mark_payment_paid(clean_ref, user_id=uid)
+        except Exception:
+            pass
+
+    refreshed_user = db.get_user_by_id(uid) or user
+    return {
+        "ok": True,
+        "gw": gw,
+        "unlocked": True,
+        "user": refreshed_user,
+        "message": f"GW{gw} Pro access attached to your account.",
+    }
+
+
+@app.get("/api/pay/status/{ref_id}")
+async def api_pay_status(request: Request, ref_id: str, phone: Optional[str] = None):
+    await ensure_fpl_synced()
+    gw = STATE["next_gw"]
+    user = _get_signed_in_user(request)
+    unlocked = has_pro_access(gw, ref_id=ref_id, phone=phone, user=user, require_session=False)
     return {"ok": True, "gw": gw, "unlocked": unlocked}
 
 
@@ -994,10 +1281,12 @@ async def api_paystack_webhook(request: Request, x_paystack_signature: Optional[
         ref = str(data.get("reference") or "")
         parsed = _parse_ref(ref)
         if parsed and _is_valid_paystack_tx(data, gw=parsed[0]):
+            meta_uid = (data.get("metadata") or {}).get("user_id")
+            user_id = int(meta_uid) if meta_uid is not None else None
             _set_cached_pro(parsed[0], phone_254=parsed[1], ref_id=ref)
             if hasattr(db, "mark_payment_paid"):
                 try:
-                    db.mark_payment_paid(ref)
+                    db.mark_payment_paid(ref, user_id=user_id)
                 except Exception:
                     pass
     return {"ok": True}
