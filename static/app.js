@@ -1557,6 +1557,34 @@ function setTransferPlanMode(mode) {
   if (LAST_TEAM_REPORT) renderMyTeamReport(LAST_TEAM_REPORT);
 }
 
+function extractChipList(source, keys = []) {
+  for (const key of keys) {
+    const parts = key.split(".");
+    let cur = source;
+    for (const part of parts) {
+      cur = cur && typeof cur === "object" ? cur[part] : undefined;
+    }
+    if (Array.isArray(cur)) return cur;
+  }
+  return [];
+}
+
+function formatChipEntry(c) {
+  if (!c) return "";
+  if (typeof c === "string") return c;
+  const name =
+    c.chip ||
+    c.name ||
+    c.chip_name ||
+    c.title ||
+    c.label ||
+    c.code ||
+    "";
+  const gw = c.gw ?? c.event ?? c.gameweek ?? null;
+  if (!name) return "";
+  return gw ? `${name} (GW${gw})` : String(name);
+}
+
 function renderMyTeamReport(res) {
   const slot = byId("myTeamReportSlot");
   if (!slot) return;
@@ -1634,7 +1662,41 @@ function renderMyTeamReport(res) {
       ? recCap
       : `${recCap.name || recCap.web_name || "Captain"}${recCap.xpts !== undefined ? ` (${Number(recCap.xpts).toFixed(1)})` : ""}`
     : "--";
-  const recChip = res.recommended_chip || res.chip || "Hold";
+  const recChip =
+    res.recommended_chip ||
+    res.chip ||
+    res.chip_advisor?.recommended_chip ||
+    res.chip_advisor?.recommendation ||
+    "Hold";
+  const chipAdviceText =
+    res.chip_advice ||
+    res.chip_advisor?.advice ||
+    res.chip_advisor?.reason ||
+    res.chip_advisor?.summary ||
+    "";
+
+  const availableChipsRaw = extractChipList(res, [
+    "available_chips",
+    "chips_available",
+    "remaining_chips",
+    "chips.available",
+    "chips.remaining",
+    "chip_advisor.available_chips",
+    "chip_advisor.available",
+  ]);
+  const usedChipsRaw = extractChipList(res, [
+    "used_chips",
+    "chips_used",
+    "played_chips",
+    "chips.used",
+    "chips.played",
+    "chip_advisor.used_chips",
+    "chip_advisor.used",
+  ]);
+
+  const availableLabels = availableChipsRaw.map(formatChipEntry).filter(Boolean);
+  const usedLabels = usedChipsRaw.map(formatChipEntry).filter(Boolean);
+
   const sellVal = res.sell_value ?? res.squad_value ?? res.team_value ?? 0;
   const bankVal = res.bank ?? res.in_the_bank ?? 0;
 
@@ -1693,10 +1755,10 @@ function renderMyTeamReport(res) {
     <div class="two-col">
       <section class="section-block">
         <h2>Chip Advisor · ${esc(recChip)}</h2>
-        <p class="body-muted" style="margin-top:8px;">${esc(res.chip_advice || "")}</p>
+        <p class="body-muted" style="margin-top:8px;">${esc(chipAdviceText)}</p>
         <div class="chip-summary">
-          <div><strong>Available:</strong> ${(res.available_chips || []).length ? res.available_chips.map((c) => esc(typeof c === "string" ? c : c.chip || c.name || "")).join(", ") : "None remaining"}</div>
-          <div><strong>Used:</strong> ${(res.used_chips || []).length ? res.used_chips.map((u) => esc(typeof u === "string" ? u : `${u.chip || u.name || ""}${u.gw ? ` (GW${u.gw})` : ""}`)).join(", ") : "None used yet"}</div>
+          <div><strong>Available:</strong> ${availableLabels.length ? availableLabels.map(esc).join(", ") : "None remaining"}</div>
+          <div><strong>Used:</strong> ${usedLabels.length ? usedLabels.map(esc).join(", ") : "None used yet"}</div>
         </div>
       </section>
 
@@ -1756,6 +1818,23 @@ async function analyzeMyTeam() {
   }
 }
 
+function extractLeagueStandings(res) {
+  const candidates = [
+    res?.standings,
+    res?.standings?.results,
+    res?.standings?.entries,
+    res?.league?.standings?.results,
+    res?.data?.standings?.results,
+    res?.rows,
+    res?.entries,
+    res?.top_standings,
+  ];
+  for (const c of candidates) {
+    if (Array.isArray(c)) return c;
+  }
+  return [];
+}
+
 async function inspectMiniLeague(passedId = null) {
   const lid = String(passedId || byId("customLeagueIdInput")?.value || "").trim();
   const box = byId("miniLeagueDetail");
@@ -1764,28 +1843,26 @@ async function inspectMiniLeague(passedId = null) {
 
   try {
     const res = await fetchJson(`/api/league/${encodeURIComponent(lid)}${buildAuthQuery({ team_id: TEAM_ID })}`);
-    const standingsRaw = Array.isArray(res?.standings)
-      ? res.standings
-      : Array.isArray(res?.standings?.results)
-        ? res.standings.results
-        : Array.isArray(res?.rows)
-          ? res.rows
-          : [];
+    const standingsRaw = extractLeagueStandings(res);
 
     if (res?.ok === false && !standingsRaw.length) {
       box.innerHTML = `<p class="status-note">${esc(res.error || res.detail || "Could not load league.")}</p>`;
       return;
     }
 
-    const leagueName = res?.league_name || res?.league?.name || `League ${lid}`;
+    const leagueName =
+      res?.league_name ||
+      res?.league?.name ||
+      res?.name ||
+      `League ${lid}`;
     const sampleSize = res?.sample_size ?? standingsRaw.length;
     const rows = standingsRaw
       .map((r, idx) => {
-        const rankVal = r.rank ?? r.entry_rank ?? idx + 1;
-        const teamVal = r.entry_name || r.team_name || r.entry || "Team";
-        const mgrVal = r.player_name || r.manager || "";
-        const gwVal = r.event_total ?? r.gw_points ?? r.event ?? "-";
-        const totVal = r.total ?? r.total_points ?? "-";
+        const rankVal = r.rank ?? r.entry_rank ?? r.last_rank ?? idx + 1;
+        const teamVal = r.entry_name || r.team_name || r.name || r.entry || "Team";
+        const mgrVal = r.player_name || r.manager || r.manager_name || "";
+        const gwVal = r.event_total ?? r.gw_points ?? r.gw ?? r.event ?? "-";
+        const totVal = r.total ?? r.total_points ?? r.points ?? "-";
         return `
           <tr>
             <td class="num">#${esc(rankVal)}</td>
