@@ -151,7 +151,11 @@ function buildAuthQuery(extraParams = {}) {
 
 async function fetchJson(url, options = {}) {
   const res = await fetch(url, { cache: "no-store", ...options });
-  return res.json();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && data && typeof data === "object" && data.ok === undefined) {
+    return { ok: false, status: res.status, ...data };
+  }
+  return data;
 }
 
 function resolveTeamMeta(teamsMap, rawVal, fallbackShort = "") {
@@ -221,8 +225,8 @@ function normalizeFixture(raw, teamsMap = {}) {
 
 function normalizePlayer(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const name = String(raw.name || "");
-  const opp = String(raw.opp || "");
+  const name = String(raw.name || raw.web_name || "");
+  const opp = String(raw.opp || raw.fixture || raw.next_opp || "");
   const isMaskedPlaceholder =
     raw.locked === true ||
     name === "PRO PICK" ||
@@ -235,29 +239,33 @@ function normalizePlayer(raw) {
       ? Number(raw.price)
       : raw.cost !== undefined && raw.cost !== null
         ? Number(raw.cost)
-        : 0;
+        : raw.now_cost !== undefined && raw.now_cost !== null
+          ? Number(raw.now_cost) / 10
+          : 0;
 
   const selectedBy =
     raw.selected_by !== undefined && raw.selected_by !== null
       ? raw.selected_by
       : raw.ownership !== undefined && raw.ownership !== null
         ? raw.ownership
-        : "--";
+        : raw.selected_by_percent ?? "--";
+
+  const xptsRaw = raw.xpts ?? raw.ep_next ?? raw.proj_pts ?? 0;
 
   return {
     ...raw,
-    id: raw.id ?? null,
+    id: raw.id ?? raw.element ?? null,
     name: name || "Player",
-    team: raw.team || raw.team_short || "",
-    pos: raw.pos === "GK" ? "GKP" : raw.pos || "",
+    team: raw.team || raw.team_short || raw.club || "",
+    pos: raw.pos === "GK" ? "GKP" : raw.pos || raw.position || "",
     price,
     cost: price,
     selected_by: selectedBy,
     ownership: selectedBy,
-    xpts: Number(raw.xpts ?? 0),
+    xpts: Number(xptsRaw) || 0,
     fdr: Number(raw.fdr ?? 3),
     opp: opp || "TBD",
-    chance: raw.chance !== undefined && raw.chance !== null ? Number(raw.chance) : 100,
+    chance: raw.chance ?? raw.chance_of_playing_next_round ?? 100,
     locked: isMaskedPlaceholder,
     is_captain: Boolean(raw.is_captain),
     is_vice_captain: Boolean(raw.is_vice_captain),
@@ -387,8 +395,8 @@ function getFormationLabel(xiPlayers) {
 function renderPitchCard(p, options = {}) {
   const { captainId = null, viceId = null } = options;
   const locked = Boolean(p.locked) && !isProUnlocked();
-  const isCap = Boolean(p.is_captain) || (captainId && p.id === captainId);
-  const isVice = !isCap && (Boolean(p.is_vice_captain) || (viceId && p.id === viceId));
+  const isCap = Boolean(p.is_captain) || (captainId && Number(p.id) === Number(captainId));
+  const isVice = !isCap && (Boolean(p.is_vice_captain) || (viceId && Number(p.id) === Number(viceId)));
 
   const armHtml = isCap
     ? `<span class="armband-mark cap" title="Captain (2x)">C</span>`
@@ -1554,13 +1562,15 @@ function renderMyTeamReport(res) {
   if (!slot) return;
 
   const barMap = {};
-  (res.pos_bars || []).forEach((b) => {
-    barMap[b.pos] = b.efficiency_pct;
+  (res.pos_bars || res.position_bars || res.bars || []).forEach((b) => {
+    const k = b.pos || b.position;
+    if (k) barMap[k] = b.efficiency_pct ?? b.pct ?? b.score ?? 75;
   });
 
   const barsHtml = ["GKP", "DEF", "MID", "FWD"]
     .map((pos) => {
-      const pct = barMap[pos] ?? 75;
+      const rawPct = barMap[pos] ?? 75;
+      const pct = Math.max(0, Math.min(100, Number(rawPct) || 0));
       return `
         <div class="pos-bar-row">
           <div class="pos-bar-meta"><span>${pos}</span><span class="num">${pct}%</span></div>
@@ -1570,7 +1580,9 @@ function renderMyTeamReport(res) {
     .join("");
 
   const activeMoves =
-    TRANSFER_PLAN_MODE === "combined" ? res.combined_plan || [] : res.pick_one_plan || [];
+    TRANSFER_PLAN_MODE === "combined"
+      ? res.combined_plan || res.transfers || []
+      : res.pick_one_plan || res.single_transfers || res.combined_plan || [];
 
   const movesHtml = activeMoves.length
     ? activeMoves
@@ -1578,54 +1590,72 @@ function renderMyTeamReport(res) {
           (m) => `
           <div class="transfer-row">
             <div>
-              <strong>${esc(m.out.name)}</strong> (${esc(m.out.team)} · £${Number(m.out.price ?? m.out.cost ?? 0).toFixed(1)}m)
-              → <strong>${esc(m.in.name)}</strong> (${esc(m.in.team)} · £${Number(m.in.price ?? m.in.cost ?? 0).toFixed(1)}m)
+              <strong>${esc(m.out?.name || m.out_name || "Out")}</strong> (${esc(m.out?.team || "")} · £${Number(m.out?.price ?? m.out?.cost ?? 0).toFixed(1)}m)
+              → <strong>${esc(m.in?.name || m.in_name || "In")}</strong> (${esc(m.in?.team || "")} · £${Number(m.in?.price ?? m.in?.cost ?? 0).toFixed(1)}m)
             </div>
             <div class="meta-inline">
-              +${esc(m.gain_5gw)} xPts over 5 GWs · ${m.hit_cost > 0 ? `-${m.hit_cost} pt hit` : "Free transfer"}
+              +${esc(m.gain_5gw ?? m.gain ?? 0)} xPts over 5 GWs · ${Number(m.hit_cost || 0) > 0 ? `-${esc(m.hit_cost)} pt hit` : "Free transfer"}
             </div>
           </div>`
         )
         .join("")
     : `<p class="body-muted">No urgent upgrade clears the net xPts threshold — rolling your transfer is viable.</p>`;
 
-  const leaguesHtml = (res.mini_leagues || []).length
-    ? (res.mini_leagues || [])
+  const leagues = res.mini_leagues || res.leagues || [];
+  const leaguesHtml = leagues.length
+    ? leagues
         .map(
           (lg) => `
           <div class="transfer-row" style="flex-direction:row;justify-content:space-between;align-items:center;">
             <div>
-              <strong>${esc(lg.name)}</strong>
-              <div class="meta-inline">ID: ${esc(lg.id)} · Rank #${esc(lg.rank ?? lg.entry_rank ?? "-")}</div>
+              <strong>${esc(lg.name || lg.entry_name || "League")}</strong>
+              <div class="meta-inline">ID: ${esc(lg.id || lg.league_id)} · Rank #${esc(lg.rank ?? lg.entry_rank ?? "-")}</div>
             </div>
-            <button type="button" class="btn btn-secondary" onclick="inspectMiniLeague(${Number(lg.id)})">Inspect</button>
+            <button type="button" class="btn btn-secondary" onclick="inspectMiniLeague(${Number(lg.id || lg.league_id)})">Inspect</button>
           </div>`
         )
         .join("")
     : `<p class="body-muted">No classic private mini-leagues detected. Enter any League ID below.</p>`;
 
-  const teamXi = normalizePlayerList(res.xi || res.squad?.starters || []);
+  const teamXi = normalizePlayerList(res.xi || res.starters || res.squad?.starters || []);
   const teamBench = normalizePlayerList(res.bench || res.squad?.bench || []);
   const formation = res.formation || getFormationLabel(teamXi);
+
+  const squadXpts =
+    res.squad_xpts ??
+    res.starting_xpts ??
+    res.xi_xpts ??
+    res.total_xpts ??
+    "--";
+  const squadRating = res.squad_rating ?? res.rating ?? res.score ?? "--";
+  const recCap = res.recommended_captain || res.captain || res.best_captain || null;
+  const recCapLabel = recCap
+    ? typeof recCap === "string"
+      ? recCap
+      : `${recCap.name || recCap.web_name || "Captain"}${recCap.xpts !== undefined ? ` (${Number(recCap.xpts).toFixed(1)})` : ""}`
+    : "--";
+  const recChip = res.recommended_chip || res.chip || "Hold";
+  const sellVal = res.sell_value ?? res.squad_value ?? res.team_value ?? 0;
+  const bankVal = res.bank ?? res.in_the_bank ?? 0;
 
   slot.innerHTML = `
     <section class="section-block">
       <div class="section-header">
-        <h2>${esc(res.team_name)} · ${esc(res.manager)} (GW ${esc(res.gw)})</h2>
+        <h2>${esc(res.team_name || "FPL Squad")} · ${esc(res.manager || res.player_name || "Manager")} (GW ${esc(res.gw ?? DASH?.gw ?? "--")})</h2>
         <button type="button" class="btn btn-secondary" onclick="copyTeamScorecard()">Copy Scorecard</button>
       </div>
       <div class="rmt-summary">
         <div class="grade-box">
           <span class="metric-label">Squad Grade</span>
-          <div class="grade-letter">${esc(res.grade)}</div>
-          <span class="meta-inline num">${esc(res.squad_rating)} / 100</span>
+          <div class="grade-letter">${esc(res.grade || "--")}</div>
+          <span class="meta-inline num">${esc(squadRating)} / 100</span>
         </div>
         <div>
           <div class="stat-grid-4">
-            <div><span>Projected Score (XI, 2x C)</span><strong class="num">${esc(res.squad_xpts)} xPts</strong></div>
-            <div><span>Sell Value + Bank</span><strong class="num">£${Number(res.sell_value || 0).toFixed(1)}m (£${Number(res.bank || 0).toFixed(1)}m ITB)</strong></div>
-            <div><span>Recommended Captain</span><strong>${res.recommended_captain ? `${esc(res.recommended_captain.name)} (${esc(res.recommended_captain.xpts)})` : "--"}</strong></div>
-            <div><span>Recommended Chip</span><strong>${esc(res.recommended_chip || "Hold")}</strong></div>
+            <div><span>Projected Score (XI, 2x C)</span><strong class="num">${esc(squadXpts)} xPts</strong></div>
+            <div><span>Sell Value + Bank</span><strong class="num">£${Number(sellVal || 0).toFixed(1)}m (£${Number(bankVal || 0).toFixed(1)}m ITB)</strong></div>
+            <div><span>Recommended Captain</span><strong>${esc(recCapLabel)}</strong></div>
+            <div><span>Recommended Chip</span><strong>${esc(recChip)}</strong></div>
           </div>
           ${barsHtml}
         </div>
@@ -1643,7 +1673,7 @@ function renderMyTeamReport(res) {
         <h2 style="display:inline-flex;align-items:center;gap:8px;">${iconSvg("i-football", "ic")}<span>Your Pitch &amp; Bench · ${esc(formation)}</span></h2>
       </div>
       ${renderPitchAndBench(teamXi, teamBench, {
-        captainId: res.captain_id,
+        captainId: res.captain_id ?? (typeof recCap === "object" ? recCap?.id : null),
         viceId: res.vice_id,
         formationLabel: formation,
       })}
@@ -1662,7 +1692,7 @@ function renderMyTeamReport(res) {
 
     <div class="two-col">
       <section class="section-block">
-        <h2>Chip Advisor · ${esc(res.recommended_chip || "Hold")}</h2>
+        <h2>Chip Advisor · ${esc(recChip)}</h2>
         <p class="body-muted" style="margin-top:8px;">${esc(res.chip_advice || "")}</p>
         <div class="chip-summary">
           <div><strong>Available:</strong> ${(res.available_chips || []).length ? res.available_chips.map((c) => esc(typeof c === "string" ? c : c.chip || c.name || "")).join(", ") : "None remaining"}</div>
@@ -1696,16 +1726,24 @@ async function analyzeMyTeam() {
 
   try {
     const res = await fetchJson(`/api/my-team/${encodeURIComponent(tid)}${buildAuthQuery()}`);
-    if (!res.ok) {
+    const hasTeamData = Boolean(
+      res &&
+        (res.ok === true ||
+          res.team_name ||
+          res.starters ||
+          res.xi ||
+          res.squad)
+    );
+    if (!hasTeamData) {
       if (status) {
         status.textContent =
-          res.error ||
-          res.detail ||
+          res?.error ||
+          res?.detail ||
           "Sign in with Google or unlock Pro to analyze your FPL squad.";
       }
-      if (res.detail === "Sign in required" || res.auth_required) {
+      if (res?.status === 401 || res?.detail === "Sign in required" || res?.auth_required) {
         openSignInModal("rate");
-      } else if (res.locked && !isFreeMode()) {
+      } else if (res?.status === 402 || res?.status === 403 || (res?.locked && !isFreeMode())) {
         onUnlockPro();
       }
       return;
@@ -1726,27 +1764,44 @@ async function inspectMiniLeague(passedId = null) {
 
   try {
     const res = await fetchJson(`/api/league/${encodeURIComponent(lid)}${buildAuthQuery({ team_id: TEAM_ID })}`);
-    if (!res.ok) {
+    const standingsRaw = Array.isArray(res?.standings)
+      ? res.standings
+      : Array.isArray(res?.standings?.results)
+        ? res.standings.results
+        : Array.isArray(res?.rows)
+          ? res.rows
+          : [];
+
+    if (res?.ok === false && !standingsRaw.length) {
       box.innerHTML = `<p class="status-note">${esc(res.error || res.detail || "Could not load league.")}</p>`;
       return;
     }
-    const rows = (res.standings || [])
-      .map(
-        (r) => `
-        <tr>
-          <td class="num">#${esc(r.rank)}</td>
-          <td><strong>${esc(r.entry_name)}</strong> <span class="meta-inline">(${esc(r.player_name)})</span></td>
-          <td class="num">${esc(r.event_total)}</td>
-          <td class="num"><strong>${esc(r.total)}</strong></td>
-        </tr>`
-      )
+
+    const leagueName = res?.league_name || res?.league?.name || `League ${lid}`;
+    const sampleSize = res?.sample_size ?? standingsRaw.length;
+    const rows = standingsRaw
+      .map((r, idx) => {
+        const rankVal = r.rank ?? r.entry_rank ?? idx + 1;
+        const teamVal = r.entry_name || r.team_name || r.entry || "Team";
+        const mgrVal = r.player_name || r.manager || "";
+        const gwVal = r.event_total ?? r.gw_points ?? r.event ?? "-";
+        const totVal = r.total ?? r.total_points ?? "-";
+        return `
+          <tr>
+            <td class="num">#${esc(rankVal)}</td>
+            <td><strong>${esc(teamVal)}</strong>${mgrVal ? ` <span class="meta-inline">(${esc(mgrVal)})</span>` : ""}</td>
+            <td class="num">${esc(gwVal)}</td>
+            <td class="num"><strong>${esc(totVal)}</strong></td>
+          </tr>`;
+      })
       .join("");
+
     box.innerHTML = `
-      <p class="meta-inline" style="margin-bottom:8px;"><strong>${esc(res.league_name)}</strong> · Top ${esc(res.sample_size)} shown</p>
+      <p class="meta-inline" style="margin-bottom:8px;"><strong>${esc(leagueName)}</strong> · Top ${esc(sampleSize)} shown</p>
       <div class="table-wrap">
         <table class="data-table">
           <thead><tr><th>Rank</th><th>Team</th><th class="num">GW</th><th class="num">Total</th></tr></thead>
-          <tbody>${rows}</tbody>
+          <tbody>${rows || `<tr><td colspan="4" class="meta-inline">No standings returned.</td></tr>`}</tbody>
         </table>
       </div>`;
   } catch (_) {
@@ -1757,10 +1812,12 @@ async function inspectMiniLeague(passedId = null) {
 function copyTeamScorecard() {
   if (!LAST_TEAM_REPORT) return;
   const r = LAST_TEAM_REPORT;
+  const recCap = r.recommended_captain || r.captain || r.best_captain || null;
+  const capName = typeof recCap === "string" ? recCap : recCap?.name || "N/A";
   const text = [
-    `Rate My Team — ${r.team_name} (GW${r.gw})`,
-    `Grade ${r.grade} · ${r.squad_rating}/100 (${r.squad_xpts} xPts)`,
-    `Captain: ${r.recommended_captain ? r.recommended_captain.name : "N/A"} | Chip: ${r.recommended_chip}`,
+    `Rate My Team — ${r.team_name || "Squad"} (GW${r.gw ?? DASH?.gw ?? ""})`,
+    `Grade ${r.grade || "--"} · ${r.squad_rating ?? r.rating ?? "--"}/100 (${r.squad_xpts ?? r.starting_xpts ?? "--"} xPts)`,
+    `Captain: ${capName} | Chip: ${r.recommended_chip || r.chip || "Hold"}`,
     "chipped.co.ke",
   ].join("\n");
 
