@@ -1,1563 +1,1997 @@
-const CLUB_COLORS = {
-  ARS: { primary: "#EF0107", secondary: "#FFFFFF", pattern: "sleeves" },
-  AVL: { primary: "#670E36", secondary: "#95BFE5", pattern: "sleeves" },
-  BOU: { primary: "#DA291C", secondary: "#000000", pattern: "halves" },
-  BRE: { primary: "#E30613", secondary: "#FFFFFF", pattern: "stripes" },
-  BHA: { primary: "#0057B8", secondary: "#FFFFFF", pattern: "stripes" },
-  CHE: { primary: "#034694", secondary: "#FFFFFF", pattern: "solid" },
-  COV: { primary: "#63B1E5", secondary: "#002D62", pattern: "solid" },
-  CRY: { primary: "#1B458F", secondary: "#C4122E", pattern: "stripes" },
-  EVE: { primary: "#003399", secondary: "#FFFFFF", pattern: "solid" },
-  FUL: { primary: "#FFFFFF", secondary: "#000000", pattern: "sleeves" },
-  HUL: { primary: "#F5A12D", secondary: "#111111", pattern: "halves" },
-  IPS: { primary: "#0033A0", secondary: "#FFFFFF", pattern: "solid" },
-  LEE: { primary: "#FFFFFF", secondary: "#1D428A", pattern: "solid" },
-  LIV: { primary: "#C8102E", secondary: "#F6EB61", pattern: "solid" },
-  MCI: { primary: "#6CABDD", secondary: "#FFFFFF", pattern: "solid" },
-  MUN: { primary: "#DA291C", secondary: "#FBE122", pattern: "solid" },
-  NEW: { primary: "#241F20", secondary: "#FFFFFF", pattern: "stripes" },
-  NFO: { primary: "#DD0000", secondary: "#FFFFFF", pattern: "solid" },
-  SUN: { primary: "#EB172B", secondary: "#FFFFFF", pattern: "sleeves" },
-  TOT: { primary: "#FFFFFF", secondary: "#132257", pattern: "solid" },
+let REF_ID = readStorage("chipped_ref_id", "") || readStorage("chipped_ref", "");
+let PHONE = readStorage("chipped_phone", "");
+let TEAM_ID = readStorage("chipped_team_id", "");
+let USER_SESSION = null;
+let GOOGLE_CLIENT_ID = "";
+
+let DASH = null;
+let LAST_TEAM_REPORT = null;
+let TRANSFER_PLAN_MODE = "combined";
+let MOVER_MODE = "risers";
+let PLAYERS_POS_FILTER = "ALL";
+let PLAYERS_EXPANDED = false;
+let DIFF_EXPANDED = false;
+let VALUE_EXPANDED = false;
+let TRENDING_EXPANDED = false;
+
+let ACTIVE_ROUTE = "hub";
+let pollTimer = null;
+let fabTimer = null;
+
+const ROUTES = {
+  hub: "/",
+  squad: "/squad",
+  captains: "/captains",
+  prices: "/prices",
+  players: "/players",
+  fixtures: "/fixtures",
+  "my-team": "/my-team",
+  scout: "/scout",
+  accuracy: "/accuracy",
+  "how-it-works": "/how-it-works",
+  changelog: "/changelog",
+  privacy: "/privacy",
 };
 
-function readStore(key, fallback = "") {
+const PATH_TO_ROUTE = Object.fromEntries(
+  Object.entries(ROUTES).map(([route, path]) => [path, route])
+);
+
+const CLUB_KITS = {
+  ARS: { primary: "#EF0107", secondary: "#FFFFFF", trim: "#063672", pattern: "sleeves" },
+  AVL: { primary: "#670E36", secondary: "#95BFE5", trim: "#FEE505", pattern: "sleeves" },
+  BOU: { primary: "#DA291C", secondary: "#1A1A1A", trim: "#D4AF37", pattern: "stripes" },
+  BRE: { primary: "#E30613", secondary: "#FFFFFF", trim: "#FBB800", pattern: "stripes" },
+  BHA: { primary: "#0057B8", secondary: "#FFFFFF", trim: "#FFCD00", pattern: "stripes" },
+  CHE: { primary: "#034694", secondary: "#034694", trim: "#DBA111", pattern: "solid" },
+  COV: { primary: "#27A9E1", secondary: "#132257", trim: "#FFFFFF", pattern: "stripes" },
+  CRY: { primary: "#1B458F", secondary: "#C4122E", trim: "#A7A5A6", pattern: "sash" },
+  EVE: { primary: "#003399", secondary: "#003399", trim: "#FFFFFF", pattern: "solid" },
+  FUL: { primary: "#FFFFFF", secondary: "#111111", trim: "#CC0000", pattern: "sleeves" },
+  HUL: { primary: "#F5A12D", secondary: "#181818", trim: "#FFFFFF", pattern: "stripes" },
+  IPS: { primary: "#0044A9", secondary: "#0044A9", trim: "#FFFFFF", pattern: "solid" },
+  LEE: { primary: "#FFFFFF", secondary: "#1D428A", trim: "#FFCD00", pattern: "solid" },
+  LIV: { primary: "#C8102E", secondary: "#C8102E", trim: "#F6EB61", pattern: "solid" },
+  MCI: { primary: "#6CABDD", secondary: "#6CABDD", trim: "#1C2C5B", pattern: "solid" },
+  MUN: { primary: "#DA291C", secondary: "#DA291C", trim: "#FBE122", pattern: "solid" },
+  NEW: { primary: "#181818", secondary: "#FFFFFF", trim: "#41B6E6", pattern: "stripes" },
+  NFO: { primary: "#DD0000", secondary: "#DD0000", trim: "#FFFFFF", pattern: "solid" },
+  SUN: { primary: "#EB172B", secondary: "#FFFFFF", trim: "#181818", pattern: "stripes" },
+  TOT: { primary: "#FFFFFF", secondary: "#132257", trim: "#132257", pattern: "solid" },
+};
+
+const GK_KIT = { primary: "#14B8A6", secondary: "#0F766E", trim: "#FDE047", pattern: "solid" };
+
+function readStorage(key, fallback = "") {
   try {
-    return localStorage.getItem(key) || fallback;
+    const val = window.localStorage.getItem(key);
+    return val !== null && val !== undefined ? val : fallback;
   } catch (_) {
     return fallback;
   }
 }
 
-function writeStore(key, val) {
+function writeStorage(key, value) {
   try {
-    if (!val) localStorage.removeItem(key);
-    else localStorage.setItem(key, String(val));
+    if (value === null || value === undefined || value === "") {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, String(value));
+    }
   } catch (_) {}
 }
 
-async function safeJson(res) {
-  try {
-    return await res.json();
-  } catch (_) {
-    return {};
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function byId(id) {
+  return document.getElementById(id);
+}
+
+function iconSvg(symbolId, cls = "ic") {
+  return `<svg class="${esc(cls)}" aria-hidden="true"><use href="#${esc(symbolId)}"/></svg>`;
+}
+
+function renderAvatar(user, cls = "account-avatar", icCls = "ic ic-16") {
+  if (user && user.picture) {
+    return `<img src="${esc(user.picture)}" alt="" class="${esc(cls)}" referrerpolicy="no-referrer" />`;
   }
+  return `<span class="${esc(cls)}">${iconSvg("i-user", icCls)}</span>`;
 }
 
 function getTheme() {
-  const saved = readStore("chipped_theme", "");
+  const saved = readStorage("chipped_theme", "");
   if (saved === "light" || saved === "dark") return saved;
-  return window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
+    ? "light"
+    : "dark";
 }
 
 function applyTheme(theme, persist = false) {
   const t = theme === "light" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", t);
-  if (persist) writeStore("chipped_theme", t);
-  const fab = document.getElementById("themeFab");
-  if (fab) fab.setAttribute("aria-label", t === "light" ? "Switch to dark mode" : "Switch to light mode");
-  const meta = document.querySelector('meta[name="theme-color"]');
+  if (persist) writeStorage("chipped_theme", t);
+  const label = t === "light" ? "Switch to dark mode" : "Switch to light mode";
+  const fab = byId("themeFab");
+  if (fab) fab.setAttribute("aria-label", label);
+  const meta = byId("themeColorMeta") || document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", t === "light" ? "#f7f8fa" : "#010102");
+  if (byId("signInModal")?.classList.contains("open")) {
+    renderGoogleButton();
+  }
 }
 
 function toggleTheme() {
   applyTheme(getTheme() === "dark" ? "light" : "dark", true);
 }
 
-const state = {
-  view: "hub",
-  teamId: readStore("chipped_team_id", ""),
-  transferMode: "combined",
-  priceMoverMode: "risers",
-  activeLeagueId: null,
-  dashboard: null,
-  playersPool: [],
-  myTeam: null,
-  accuracy: null,
-  changelog: [],
-  refId: readStore("chipped_ref_id", ""),
-  phone: readStore("chipped_phone", ""),
-  user: null,
-  googleClientId: "",
-  postSignInAction: null,
-  gw: null,
-  deadline: "",
-  priceKes: 20,
-  isPro: false,
-  freeMode: false,
-  confirmNotice: "",
-  pollTimer: null,
-  countdownTimer: null,
-  fabTimer: null,
-  lastModalTrigger: null,
-};
-
-function isGatingOff() {
-  return Boolean(state.isPro || state.freeMode);
+function isFreeMode() {
+  return Boolean(DASH && DASH.free_mode);
 }
 
-function esc(v) {
-  return String(v ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+function isProUnlocked() {
+  return Boolean((DASH && DASH.is_pro) || isFreeMode());
 }
 
-function lockIconSvg() {
-  return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
+function buildAuthQuery(extraParams = {}) {
+  const params = new URLSearchParams();
+  if (REF_ID) params.set("ref_id", REF_ID);
+  if (PHONE) params.set("phone", PHONE);
+  Object.entries(extraParams).forEach(([k, v]) => {
+    if (v !== null && v !== undefined && v !== "") params.set(k, String(v));
+  });
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
 }
 
-function renderKitSvg(clubCode, isGkp = false, isLocked = false) {
-  if (isLocked) {
-    return `<svg viewBox="0 0 62 54" class="kit-svg" aria-hidden="true">
-      <polygon points="16,14 46,14 56,24 50,31 44,25 44,50 18,50 18,25 12,31 6,24" fill="var(--surface-3)" stroke="var(--hairline-strong)" stroke-width="2"/>
-    </svg>`;
+async function fetchJson(url, options = {}) {
+  const res = await fetch(url, { cache: "no-store", ...options });
+  return res.json();
+}
+
+function resolveTeamMeta(teamsMap, rawVal, fallbackShort = "") {
+  if (!rawVal && !fallbackShort) return { name: "", short: "" };
+
+  if (typeof rawVal === "object" && rawVal !== null) {
+    return {
+      name: rawVal.name || rawVal.team_name || rawVal.short_name || fallbackShort || "",
+      short: rawVal.short_name || rawVal.short || fallbackShort || "",
+    };
   }
 
-  const code = String(clubCode || "").toUpperCase();
-  const kit = isGkp
-    ? { primary: "#5e6ad2", secondary: "#f7f8f8", pattern: "solid" }
-    : CLUB_COLORS[code] || { primary: "#23252a", secondary: "#828fff", pattern: "solid" };
+  const key = String(rawVal ?? "");
+  const entry =
+    teamsMap && typeof teamsMap === "object"
+      ? teamsMap[key] || teamsMap[Number(key)]
+      : null;
 
-  let detail = "";
-  if (kit.pattern === "stripes") {
-    detail = `<rect x="24" y="14" width="5" height="36" fill="${kit.secondary}" opacity="0.85"/><rect x="34" y="14" width="5" height="36" fill="${kit.secondary}" opacity="0.85"/>`;
-  } else if (kit.pattern === "halves") {
-    detail = `<rect x="31" y="14" width="16" height="36" fill="${kit.secondary}" opacity="0.82"/>`;
-  } else if (kit.pattern === "sleeves") {
-    detail = `<polygon points="15,14 6,24 12,31 18,24" fill="${kit.secondary}"/><polygon points="47,14 56,24 50,31 44,24" fill="${kit.secondary}"/>`;
+  if (entry && typeof entry === "object") {
+    return {
+      name: entry.name || entry.team_name || entry.short_name || fallbackShort || key,
+      short: entry.short_name || entry.short || fallbackShort || "",
+    };
   }
 
-  return `<svg viewBox="0 0 62 54" class="kit-svg" aria-hidden="true">
-    <polygon points="16,14 46,14 56,24 50,31 44,25 44,50 18,50 18,25 12,31 6,24" fill="${kit.primary}" stroke="var(--kit-stroke)" stroke-width="2"/>
-    ${detail}
-    <path d="M24,14 Q31,21 38,14" fill="none" stroke="${kit.secondary}" stroke-width="2.2"/>
-  </svg>`;
+  if (typeof entry === "string") {
+    return { name: entry, short: fallbackShort || entry };
+  }
+
+  const isCode = /^[A-Z]{2,4}$/.test(key);
+  return {
+    name: key || fallbackShort,
+    short: isCode ? key : fallbackShort,
+  };
 }
 
-function renderPlayerCard(p, opts = {}) {
-  if (!p) return "";
-  const isLocked = Boolean(p.locked || p.name === "PRO PICK" || p.name === "PRO BENCH");
-  if (isLocked && isGatingOff()) return "";
+function normalizeFixture(raw, teamsMap = {}) {
+  if (!raw || typeof raw !== "object") return null;
 
-  if (isLocked) {
-    return `<button type="button" class="pitch-card locked" onclick="onUnlockPro()" aria-label="Unlock Pro pick">
-      <span class="kit-wrap">
-        ${renderKitSvg("", false, true)}
-        <span class="kit-lock-badge">${lockIconSvg()}</span>
-      </span>
-      <span class="p-name">Pro</span>
-    </button>`;
+  const hRaw = raw.home_name ?? raw.team_h_name ?? raw.home_team ?? raw.home ?? raw.team_h;
+  const aRaw = raw.away_name ?? raw.team_a_name ?? raw.away_team ?? raw.away ?? raw.team_a;
+
+  const hShortHint = raw.home_short || raw.team_h_short || (typeof raw.home === "string" ? raw.home : "");
+  const aShortHint = raw.away_short || raw.team_a_short || (typeof raw.away === "string" ? raw.away : "");
+
+  const hMeta = resolveTeamMeta(teamsMap, hRaw, hShortHint);
+  const aMeta = resolveTeamMeta(teamsMap, aRaw, aShortHint);
+
+  const homeFdr = Number(
+    raw.home_fdr ?? raw.team_h_difficulty ?? raw.fdr_h ?? raw.h_fdr ?? 3
+  );
+  const awayFdr = Number(
+    raw.away_fdr ?? raw.team_a_difficulty ?? raw.fdr_a ?? raw.a_fdr ?? 3
+  );
+
+  return {
+    ...raw,
+    home_name: hMeta.name || hMeta.short || "Home",
+    home_short: hMeta.short || "",
+    away_name: aMeta.name || aMeta.short || "Away",
+    away_short: aMeta.short || "",
+    home_fdr: Number.isNaN(homeFdr) ? 3 : homeFdr,
+    away_fdr: Number.isNaN(awayFdr) ? 3 : awayFdr,
+    kickoff: raw.kickoff_time || raw.kickoff || "",
+  };
+}
+
+function normalizePlayer(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const name = String(raw.name || "");
+  const opp = String(raw.opp || "");
+  const isMaskedPlaceholder =
+    raw.locked === true ||
+    name === "PRO PICK" ||
+    name === "PRO BENCH" ||
+    opp === "Unlock" ||
+    raw.team === "UNK";
+
+  const price =
+    raw.price !== undefined && raw.price !== null
+      ? Number(raw.price)
+      : raw.cost !== undefined && raw.cost !== null
+        ? Number(raw.cost)
+        : 0;
+
+  const selectedBy =
+    raw.selected_by !== undefined && raw.selected_by !== null
+      ? raw.selected_by
+      : raw.ownership !== undefined && raw.ownership !== null
+        ? raw.ownership
+        : "--";
+
+  return {
+    ...raw,
+    id: raw.id ?? null,
+    name: name || "Player",
+    team: raw.team || raw.team_short || "",
+    pos: raw.pos === "GK" ? "GKP" : raw.pos || "",
+    price,
+    cost: price,
+    selected_by: selectedBy,
+    ownership: selectedBy,
+    xpts: Number(raw.xpts ?? 0),
+    fdr: Number(raw.fdr ?? 3),
+    opp: opp || "TBD",
+    chance: raw.chance !== undefined && raw.chance !== null ? Number(raw.chance) : 100,
+    locked: isMaskedPlaceholder,
+    is_captain: Boolean(raw.is_captain),
+    is_vice_captain: Boolean(raw.is_vice_captain),
+  };
+}
+
+function normalizePlayerList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map(normalizePlayer).filter(Boolean);
+}
+
+function normalizeDashboard(raw) {
+  if (!raw || typeof raw !== "object") return raw;
+
+  const teamsMap = raw.teams || {};
+  const rawXi = raw.best_xi?.xi || raw.squad?.starters || [];
+  const rawBench = raw.best_xi?.bench || raw.squad?.bench || [];
+  const xi = normalizePlayerList(rawXi);
+  const bench = normalizePlayerList(rawBench);
+
+  const capObj =
+    raw.squad?.captain ||
+    xi.find((p) => p.is_captain) ||
+    (raw.best_xi?.captain_id ? xi.find((p) => p.id === raw.best_xi.captain_id) : null);
+
+  const viceObj =
+    raw.squad?.vice_captain ||
+    xi.find((p) => p.is_vice_captain) ||
+    (raw.best_xi?.vice_id ? xi.find((p) => p.id === raw.best_xi.vice_id) : null);
+
+  const totalXpts =
+    raw.best_xi?.total_xpts ??
+    raw.optimal_xi_xpts ??
+    raw.squad?.total_xpts ??
+    "--";
+
+  const topPick = raw.top_pick ? normalizePlayer(raw.top_pick) : null;
+  const publicTopRaw = Array.isArray(raw.public_top)
+    ? raw.public_top
+    : Array.isArray(raw.players)
+      ? raw.players
+      : topPick
+        ? [topPick, ...xi.filter((p) => !p.locked && p.id !== topPick.id)]
+        : xi.filter((p) => !p.locked);
+
+  const fixtures = Array.isArray(raw.fixtures)
+    ? raw.fixtures.map((f) => normalizeFixture(f, teamsMap)).filter(Boolean)
+    : [];
+
+  return {
+    ...raw,
+    teams: teamsMap,
+    deadline_time: raw.deadline_time || raw.deadline || null,
+    top_pick: topPick,
+    best_xi: {
+      xi,
+      bench,
+      total_xpts: totalXpts,
+      captain_id: raw.best_xi?.captain_id ?? capObj?.id ?? null,
+      vice_id: raw.best_xi?.vice_id ?? viceObj?.id ?? null,
+      captain: capObj ? normalizePlayer(capObj) : null,
+      vice_captain: viceObj ? normalizePlayer(viceObj) : null,
+    },
+    public_top: normalizePlayerList(publicTopRaw),
+    differentials: normalizePlayerList(raw.differentials),
+    value_picks: normalizePlayerList(raw.value_picks),
+    trending_in: normalizePlayerList(raw.trending_in),
+    price_movers: normalizePlayerList(raw.price_movers),
+    injuries: normalizePlayerList(raw.injuries),
+    fixtures,
+  };
+}
+
+function findCachedPlayer(playerId) {
+  if (!DASH || !playerId) return null;
+  const numId = Number(playerId);
+  const pools = [
+    DASH.top_pick ? [DASH.top_pick] : [],
+    DASH.best_xi?.xi || [],
+    DASH.best_xi?.bench || [],
+    DASH.public_top || [],
+    DASH.differentials || [],
+    DASH.value_picks || [],
+    DASH.trending_in || [],
+    DASH.price_movers || [],
+    DASH.injuries || [],
+  ];
+  for (const list of pools) {
+    const found = list.find((p) => p && Number(p.id) === numId && !p.locked);
+    if (found) return found;
   }
+  return null;
+}
 
-  const isCap = Boolean(p.is_captain || opts.isCaptain);
-  const isVice = Boolean(p.is_vice_captain || opts.isVice);
-  const isBlank = !p.opp || p.opp === "TBD" || p.opp === "BLANK";
-  const chance = Number(p.chance ?? 100);
-  const fdrNum = Math.min(5, Math.max(1, Number(p.fdr ?? 3)));
+function kitStyle(teamShort, isGk = false) {
+  if (isGk) {
+    return `--kit-body:${GK_KIT.primary};--kit-sleeve:${GK_KIT.secondary};--kit-trim:${GK_KIT.trim}`;
+  }
+  const code = String(teamShort || "").toUpperCase();
+  const kit = CLUB_KITS[code] || { primary: "#5e6ad2", secondary: "#5e6ad2", trim: "#ffffff" };
+  const sleeve = kit.secondary || kit.primary;
+  return `--kit-body:${kit.primary};--kit-sleeve:${sleeve};--kit-trim:${kit.trim}`;
+}
 
-  const fdrMark = opts.subIndex
-    ? `<span class="fdr-mark fdr-3">${esc(opts.subIndex)}</span>`
-    : isBlank
-      ? `<span class="fdr-mark fdr-blank">-</span>`
-      : `<span class="fdr-mark fdr-${fdrNum}">${esc(fdrNum)}</span>`;
+function renderKitSvg(teamShort, isGk = false) {
+  return `<svg class="kit-svg" style="${kitStyle(teamShort, isGk)}" aria-hidden="true"><use href="#kit"/></svg>`;
+}
 
-  const armbandHtml = isCap
+function fdrClass(fdr) {
+  const n = Number(fdr);
+  if (!n || Number.isNaN(n)) return "fdr-blank";
+  if (n <= 2) return "fdr-1";
+  if (n === 3) return "fdr-3";
+  if (n === 4) return "fdr-4";
+  return "fdr-5";
+}
+
+function getFormationLabel(xiPlayers) {
+  const counts = { DEF: 0, MID: 0, FWD: 0 };
+  (xiPlayers || []).forEach((p) => {
+    const pos = p.pos === "GK" ? "GKP" : p.pos;
+    if (counts[pos] !== undefined) counts[pos] += 1;
+  });
+  return `${counts.DEF}-${counts.MID}-${counts.FWD}`;
+}
+
+function renderPitchCard(p, options = {}) {
+  const { captainId = null, viceId = null } = options;
+  const locked = Boolean(p.locked) && !isProUnlocked();
+  const isCap = Boolean(p.is_captain) || (captainId && p.id === captainId);
+  const isVice = !isCap && (Boolean(p.is_vice_captain) || (viceId && p.id === viceId));
+
+  const armHtml = isCap
     ? `<span class="armband-mark cap" title="Captain (2x)">C</span>`
     : isVice
       ? `<span class="armband-mark vc" title="Vice-Captain">V</span>`
       : "";
 
-  const dotHtml = chance < 85
-    ? `<span class="fit-dot ${chance < 55 ? "dot-red" : "dot-amber"}"></span>`
-    : "";
+  if (locked) {
+    return `
+      <button type="button" class="pitch-card locked" onclick="onUnlockPro()">
+        <span class="kit-wrap">
+          ${renderKitSvg("fallback", p.pos === "GKP")}
+          <span class="kit-lock-badge">${iconSvg("i-lock", "ic ic-16")}</span>
+          ${armHtml}
+        </span>
+        <span class="p-name">Pro</span>
+        <span class="xpts-pill num">${p.xpts ? Number(p.xpts).toFixed(1) : "--"}<span class="xpts-unit"> xPts</span></span>
+      </button>`;
+  }
 
-  const tipParts = [
-    `${p.name || "Player"} (${p.team || ""} · ${p.pos || ""})`,
-    `vs ${p.opp || "Blank"} (FDR ${isBlank ? "-" : fdrNum})`,
-    `${p.xpts ?? 0} xPts`,
-  ];
-  if (p.cost != null || p.price != null) tipParts.push(`£${p.cost ?? p.price}m`);
-  if (p.ownership != null || p.selected_by != null) tipParts.push(`${p.ownership ?? p.selected_by}% owned`);
-  if (chance < 100 || p.news) tipParts.push(p.news || `Fitness ${chance}%`);
+  const isGk = p.pos === "GKP" || p.pos === "GK";
+  const fdrVal = Number(p.fdr) || 3;
+  const oppStr = p.opp && p.opp !== "TBD" ? p.opp : "BLANK";
+  const fdrCls = oppStr === "BLANK" ? "fdr-blank" : fdrClass(fdrVal);
 
-  return `<button type="button" class="pitch-card" title="${esc(tipParts.join(" · "))}">
-    <span class="kit-wrap">
-      ${renderKitSvg(p.team, p.pos === "GKP", false)}
-      ${fdrMark}
-      ${armbandHtml}
-      ${dotHtml}
-    </span>
-    <span class="p-name">${esc(p.name || "Player")}</span>
-    <span class="xpts-pill num">${esc(p.xpts ?? 0)}<span class="xpts-unit"> xPts</span></span>
-    <span class="p-meta">${esc(p.team || "")} · ${esc(p.opp || "Blank")}</span>
-  </button>`;
+  const chance = p.chance !== undefined && p.chance !== null ? Number(p.chance) : 100;
+  const fitHtml =
+    chance < 55
+      ? `<span class="fit-dot dot-red" title="Fitness ${chance}%"></span>`
+      : chance < 85
+        ? `<span class="fit-dot dot-amber" title="Fitness ${chance}%"></span>`
+        : "";
+
+  const metaLine = [p.team || p.team_short, oppStr].filter(Boolean).join(" · ");
+
+  return `
+    <button type="button" class="pitch-card" ${p.id ? `onclick="openPlayerModal(${p.id})"` : ""}>
+      <span class="kit-wrap">
+        ${renderKitSvg(p.team || p.team_short, isGk)}
+        <span class="fdr-mark ${fdrCls}">${oppStr === "BLANK" ? "-" : fdrVal}</span>
+        ${armHtml}
+        ${fitHtml}
+      </span>
+      <span class="p-name">${esc(p.name || "Player")}</span>
+      <span class="xpts-pill num">${Number(p.xpts || 0).toFixed(1)}<span class="xpts-unit"> xPts</span></span>
+      ${metaLine ? `<span class="p-meta">${esc(metaLine)}</span>` : ""}
+    </button>`;
 }
 
-function renderPitchBlock(starters, bench, capId, vcId) {
-  const safeStarters = Array.isArray(starters) ? starters.filter(Boolean) : [];
-  const safeBench = Array.isArray(bench) ? bench.filter(Boolean) : [];
-  const gkp = safeStarters.filter((p) => p.pos === "GKP");
-  const defs = safeStarters.filter((p) => p.pos === "DEF");
-  const mids = safeStarters.filter((p) => p.pos === "MID");
-  const fwds = safeStarters.filter((p) => p.pos === "FWD");
-  const formation = `${defs.length || 3}-${mids.length || 4}-${fwds.length || 3}`;
+function renderPitchAndBench(xiPlayers, benchPlayers = [], options = {}) {
+  const rowOrder = ["GKP", "DEF", "MID", "FWD"];
+  const formation = options.formationLabel || getFormationLabel(xiPlayers);
+  const rowsHtml = rowOrder
+    .map((pos) => {
+      const line = (xiPlayers || []).filter((p) => (p.pos === "GK" ? "GKP" : p.pos) === pos);
+      if (!line.length) return "";
+      return `<div class="pitch-row" data-n="${line.length}" style="--n:${line.length}">${line.map((p) => renderPitchCard(p, options)).join("")}</div>`;
+    })
+    .join("");
 
-  const makeRow = (arr) =>
-    `<div class="pitch-row" style="--n:${Math.max(1, arr.length)}">${arr.map((p) => renderPlayerCard(p, { isCaptain: p.id === capId, isVice: p.id === vcId })).join("")}</div>`;
+  const benchHtml =
+    benchPlayers && benchPlayers.length
+      ? `
+      <div class="bench-strip">
+        <div class="bench-heading">Bench</div>
+        <div class="pitch-row" data-n="${benchPlayers.length}" style="--n:${benchPlayers.length}">
+          ${benchPlayers.map((p) => renderPitchCard(p, options)).join("")}
+        </div>
+      </div>`
+      : "";
 
-  const visibleBench = isGatingOff()
-    ? safeBench.filter((p) => !p.locked && p.name !== "PRO PICK" && p.name !== "PRO BENCH")
-    : safeBench;
-
-  return `<div>
-    <div class="section-header">
-      <h2>Optimal best XI</h2>
-      <span class="meta-inline num">Formation ${esc(formation)}</span>
-    </div>
-    <div class="pitch-turf">
-      ${makeRow(gkp)}
-      ${makeRow(defs)}
-      ${makeRow(mids)}
-      ${makeRow(fwds)}
-    </div>
-    <div class="bench-strip">
-      <div class="bench-heading">Bench</div>
-      <div class="pitch-row" style="--n:${Math.max(1, visibleBench.length)}">
-        ${visibleBench.map((p, idx) => renderPlayerCard(p, { subIndex: idx + 1 })).join("")}
-      </div>
-    </div>
+  const legendHtml = `
     <div class="legend-bar">
-      <span><strong class="armband-mark cap">C</strong> Captain (2x)</span>
-      <span><strong class="armband-mark vc">V</strong> Vice</span>
-      <span><i class="fdr-dot fdr-1"></i>Easy 1–2</span>
-      <span><i class="fdr-dot fdr-3"></i>Neutral 3</span>
-      <span><i class="fdr-dot fdr-4"></i>Hard 4</span>
-      <span><i class="fdr-dot fdr-5"></i>Very hard 5</span>
-      <span><i class="fit-dot dot-amber"></i>Doubt</span>
-      <span><i class="fit-dot dot-red"></i>Flagged</span>
+      <span><strong style="color:var(--primary-hover);">C</strong> Captain (2x)</span>
+      <span><strong>V</strong> Vice-Captain</span>
+      <span><i class="fdr-dot fdr-1"></i> Easy FDR (1-2)</span>
+      <span><i class="fdr-dot fdr-4"></i> Hard FDR (4)</span>
+      <span><i class="fdr-dot fdr-5"></i> Tough FDR (5)</span>
+      <span><i class="fit-dot dot-amber"></i> Doubt</span>
+      <span><i class="fit-dot dot-red"></i> Out</span>
+    </div>`;
+
+  return `
+    <div class="pitch-turf">
+      <svg class="pitch-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <rect x="1" y="1" width="98" height="98" />
+        <rect x="22" y="79" width="56" height="20" />
+        <rect x="36" y="90" width="28" height="9" />
+        <path d="M34 1a16 9 0 0 0 32 0" />
+      </svg>
+      <span class="formation-chip">${esc(formation)}</span>
+      ${rowsHtml}
     </div>
-  </div>`;
+    ${benchHtml}
+    ${legendHtml}`;
 }
 
-function renderProBanner() {
-  if (isGatingOff()) {
-    if (state.isPro && state.confirmNotice) {
-      return `<div class="notice-strip" role="status">
-        <p><strong>Pro unlocked:</strong> ${esc(state.confirmNotice)}</p>
-        <button type="button" class="text-action" onclick="clearConfirmNotice()">Dismiss</button>
-      </div>`;
-    }
-    return "";
-  }
+function syncHeaderChrome() {
+  const gw = DASH?.gw ?? "--";
+  const priceKes = DASH?.price_kes ?? 20;
 
-  return `<div class="notice-strip">
-    <p>Unlock Gameweek ${esc(state.gw ?? "")} picks · <strong>KES ${esc(state.priceKes)}</strong></p>
-    <div class="notice-actions">
-      <button type="button" class="btn btn-primary" onclick="onUnlockPro()"><span>Unlock · KES ${esc(state.priceKes)}</span></button>
-    </div>
-  </div>`;
-}
-
-function renderProFeatureLock() {
-  if (isGatingOff()) return "";
-  return `<div class="lock-row">
-    <span class="lock-row-label">${lockIconSvg()}<span>Full list in Pro</span></span>
-    <button type="button" class="text-action" onclick="onUnlockPro()">Unlock</button>
-  </div>`;
-}
-
-function clearConfirmNotice() {
-  state.confirmNotice = "";
-  renderView(state.view, false);
-}
-
-function startCountdown(isoDate) {
-  if (state.countdownTimer) clearInterval(state.countdownTimer);
-  const el = document.getElementById("gwCountdown");
-  if (!el) return;
-  const target = isoDate ? new Date(isoDate).getTime() : NaN;
-  if (!target || Number.isNaN(target)) {
-    el.textContent = "Deadline TBA";
-    return;
-  }
-  const tick = () => {
-    const curEl = document.getElementById("gwCountdown");
-    if (!curEl) return;
-    const diff = Math.max(0, target - Date.now());
-    const d = Math.floor(diff / 86400000);
-    const h = Math.floor((diff % 86400000) / 3600000);
-    const m = Math.floor((diff % 3600000) / 60000);
-    curEl.textContent = `${d}d ${String(h).padStart(2, "0")}h ${String(m).padStart(2, "0")}m`;
-  };
-  tick();
-  state.countdownTimer = setInterval(tick, 30000);
-}
-
-function authQuery() {
-  const params = new URLSearchParams();
-  if (state.refId) params.set("ref_id", state.refId);
-  if (state.phone) params.set("phone", state.phone);
-  const qs = params.toString();
-  return qs ? `?${qs}` : "";
-}
-
-function updateNavScrollMask() {
-  const nav = document.getElementById("navLinks");
-  if (!nav) return;
-  const maxScroll = nav.scrollWidth - nav.clientWidth;
-  if (maxScroll <= 2) {
-    nav.classList.add("no-overflow");
-    nav.classList.remove("at-end", "scrolled-start");
-    return;
-  }
-  nav.classList.remove("no-overflow");
-  nav.classList.toggle("scrolled-start", nav.scrollLeft > 6);
-  nav.classList.toggle("at-end", nav.scrollLeft >= maxScroll - 4);
-}
-
-function userInitial(u) {
-  const src = (u?.name || u?.email || "C").trim();
-  return src.charAt(0).toUpperCase() || "C";
-}
-
-function renderAvatarHtml(u, large = false) {
-  const cls = large ? "profile-avatar-lg" : "account-avatar";
-  if (u?.avatar_url) {
-    return `<img src="${esc(u.avatar_url)}" alt="" class="${cls}" referrerpolicy="no-referrer" />`;
-  }
-  return `<span class="${cls}" aria-hidden="true">${esc(userInitial(u))}</span>`;
-}
-
-function syncChrome() {
-  applyTheme(getTheme());
-  const gwBadge = document.getElementById("topGwBadge");
-  if (gwBadge && state.gw) gwBadge.textContent = `GW ${state.gw}`;
-  if (state.deadline) startCountdown(state.deadline);
+  if (byId("topGwBadge")) byId("topGwBadge").textContent = `GW ${gw}`;
 
   document.querySelectorAll("[data-price-kes]").forEach((el) => {
-    el.textContent = `KES ${state.priceKes}`;
+    el.textContent = `KES ${priceKes}`;
   });
 
-  const navActions = document.getElementById("navActions");
-  if (navActions) {
-    const firstName = state.user?.name ? state.user.name.split(" ")[0] : (state.user?.email || "Account");
-    const accountBtn = state.user
-      ? `<button type="button" class="account-pill" onclick="renderView('account')" aria-label="Open profile and account settings">
-          ${renderAvatarHtml(state.user, false)}
-          <span class="account-pill-name">${esc(firstName)}</span>
-        </button>`
-      : `<button type="button" class="btn btn-secondary" onclick="openSignInModal()">Sign in</button>`;
+  const navActions = byId("navActions");
+  if (!navActions) return;
 
-    let rightStatus = "";
-    if (state.freeMode && !state.isPro) {
-      rightStatus = `<span class="status-chip-free">Free this week</span>`;
-    } else if (state.isPro) {
-      rightStatus = `<span class="pro-active-label num">Pro active</span>`;
-    } else {
-      rightStatus = `<button type="button" class="btn btn-primary" onclick="onUnlockPro()"><span>Unlock<span class="unlock-kes-suffix"> · KES ${esc(state.priceKes)}</span></span></button>`;
-    }
-
-    navActions.innerHTML = `${accountBtn}${rightStatus}`;
-  }
-
-  document.querySelectorAll("[data-route]").forEach((link) => {
-    const target = link.getAttribute("data-route");
-    const isActive = target === state.view;
-    link.classList.toggle("active", isActive);
-    if (isActive) {
-      link.setAttribute("aria-current", "page");
-      try {
-        link.scrollIntoView({ inline: "center", block: "nearest" });
-      } catch (_) {}
-    } else {
-      link.removeAttribute("aria-current");
-    }
-  });
-
-  updateNavScrollMask();
-}
-
-function normalizeDashboardPayload(raw) {
-  const data = raw || {};
-  const bestXi = data.best_xi || {};
-  const starters = bestXi.xi || [];
-  const bench = bestXi.bench || [];
-  const squad = data.squad || {
-    starters,
-    bench,
-    captain: starters.find((p) => p && p.id === bestXi.captain_id) || null,
-    vice_captain: starters.find((p) => p && p.id === bestXi.vice_id) || null,
-  };
-  const topPick = data.top_pick || (Array.isArray(data.public_top) ? data.public_top[0] : null);
-  return {
-    ...data,
-    deadline: data.deadline || data.deadline_time || "",
-    optimal_xi_xpts: data.optimal_xi_xpts ?? bestXi.total_xpts ?? 0,
-    top_pick: topPick,
-    squad,
-    captain_picks: data.captain_picks || [...starters].sort((a, b) => Number(b.xpts || 0) - Number(a.xpts || 0)).slice(0, 5),
-  };
-}
-
-async function loadAuthSession() {
-  try {
-    const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
-    if (!res.ok) return;
-    const data = await safeJson(res);
-    if (data.google_client_id) state.googleClientId = data.google_client_id;
-    if (data.authenticated && data.user) {
-      state.user = data.user;
-      if (data.user.phone && !state.phone) {
-        state.phone = data.user.phone;
-        writeStore("chipped_phone", state.phone);
-      }
-      if (data.user.team_id && !state.teamId) {
-        state.teamId = String(data.user.team_id);
-        writeStore("chipped_team_id", state.teamId);
-      }
-      if (data.is_pro) state.isPro = true;
-    } else {
-      state.user = null;
-    }
-  } catch (_) {}
-}
-
-async function loadDashboard() {
-  const res = await fetch(`/api/dashboard${authQuery()}`, { credentials: "same-origin", cache: "no-store" });
-  if (!res.ok) throw new Error(`Dashboard request failed (${res.status})`);
-  const raw = await safeJson(res);
-  const data = normalizeDashboardPayload(raw);
-  state.dashboard = data;
-  state.gw = data.gw ?? state.gw;
-  state.deadline = data.deadline ?? state.deadline;
-  state.priceKes = Number(data.price_kes || 20);
-  state.isPro = Boolean(data.is_pro);
-  state.freeMode = Boolean(data.free_mode || data.is_free);
-  if (data.google_client_id) state.googleClientId = data.google_client_id;
-  if (data.user && !state.user) state.user = data.user;
-  syncChrome();
-  return state.dashboard;
-}
-
-async function loadPlayersPool() {
-  try {
-    const res = await fetch(`/api/players${authQuery()}`, { credentials: "same-origin", cache: "no-store" });
-    if (!res.ok) return state.playersPool;
-    const data = await safeJson(res);
-    state.playersPool = Array.isArray(data.players) ? data.players : [];
-    return state.playersPool;
-  } catch (_) {
-    return state.playersPool;
-  }
-}
-
-async function loadAccuracy() {
-  try {
-    const res = await fetch("/api/accuracy", { cache: "no-store" });
-    if (!res.ok) return state.accuracy;
-    const data = await safeJson(res);
-    state.accuracy = data;
-    return data;
-  } catch (_) {
-    return state.accuracy;
-  }
-}
-
-async function loadChangelog() {
-  try {
-    const res = await fetch("/api/changelog", { cache: "no-store" });
-    if (!res.ok) return state.changelog;
-    const data = await safeJson(res);
-    state.changelog = Array.isArray(data.entries) ? data.entries : [];
-    return state.changelog;
-  } catch (_) {
-    return state.changelog;
-  }
-}
-
-function revealTableRows(btn) {
-  const wrap = btn?.previousElementSibling;
-  if (!wrap) return;
-  wrap.querySelectorAll("tr.row-extra").forEach((tr) => tr.removeAttribute("hidden"));
-  btn.remove();
-}
-
-function renderPlayerTable(rows, emptyMsg = "No players match.", limit = 5) {
-  let list = Array.isArray(rows) ? rows.filter(Boolean) : [];
-  if (isGatingOff()) {
-    list = list.filter((p) => !p.locked && p.name !== "PRO PICK");
-  }
-  if (!list.length) return `<p class="body-muted">${esc(emptyMsg)}</p>`;
-
-  const hasMore = limit > 0 && list.length > limit;
-  const rowsHtml = list.map((p, idx) => {
-    const isLocked = Boolean(p.locked || p.name === "PRO PICK");
-    const extraAttr = hasMore && idx >= limit ? ` class="row-extra" hidden` : "";
-    const subParts = [p.team, p.pos, p.opp ? `vs ${p.opp}` : ""].filter(Boolean).join(" · ");
-
-    if (isLocked) {
-      return `<tr${extraAttr} onclick="onUnlockPro()" style="cursor:pointer;">
-        <td><span class="locked-cell-label">${lockIconSvg()}<span>Pro pick</span></span></td>
-        <td class="col-club">-</td>
-        <td class="col-pos">-</td>
-        <td class="num">-</td>
-        <td class="num">-</td>
-        <td class="col-opp">-</td>
-        <td class="num">-</td>
-      </tr>`;
-    }
-
-    return `<tr${extraAttr}>
-      <td>
-        <span class="p-name-cell">${esc(p.name)}</span>
-        <span class="p-sub">${esc(subParts)}</span>
-      </td>
-      <td class="col-club">${esc(p.team)}</td>
-      <td class="col-pos">${esc(p.pos)}</td>
-      <td class="num">£${esc(p.cost ?? p.price ?? 0)}m</td>
-      <td class="num">${esc(p.ownership ?? p.selected_by ?? 0)}%</td>
-      <td class="col-opp">${esc(p.opp || "TBD")}</td>
-      <td class="num"><strong class="xpts-val">${esc(p.xpts ?? 0)}</strong></td>
-    </tr>`;
-  }).join("");
-
-  const showMoreBtn = hasMore
-    ? `<button type="button" class="btn btn-secondary table-show-more" onclick="revealTableRows(this)">Show all ${esc(list.length)}</button>`
-    : "";
-
-  return `<div class="table-wrap"><table class="data-table">
-    <thead><tr>
-      <th>Player</th>
-      <th class="col-club">Club</th>
-      <th class="col-pos">Pos</th>
-      <th class="num">Price</th>
-      <th class="num">Own%</th>
-      <th class="col-opp">Next fixture</th>
-      <th class="num">xPts</th>
-    </tr></thead>
-    <tbody>${rowsHtml}</tbody>
-  </table></div>${showMoreBtn}`;
-}
-
-function filterPriceMovers(rows, mode) {
-  const list = Array.isArray(rows) ? rows.filter(Boolean) : [];
-  if (!list.length) return [];
-  const filtered = list.filter((p) => {
-    const delta = Number(p.cost_change_event ?? p.price_change ?? p.net_change ?? 0);
-    if (delta === 0) return true;
-    return mode === "fallers" ? delta < 0 : delta > 0;
-  });
-  return filtered.length ? filtered : list;
-}
-
-function setPriceMoverMode(mode) {
-  state.priceMoverMode = mode === "fallers" ? "fallers" : "risers";
-  renderView(state.view, false);
-}
-
-function renderMyTeamHtml(mt) {
-  if (!mt) return "";
-  const starters = Array.isArray(mt.starters) ? mt.starters : (Array.isArray(mt.xi) ? mt.xi : []);
-  const bench = Array.isArray(mt.bench) ? mt.bench : [];
-  const capId = mt.captain_id || starters.find((p) => p && p.is_captain)?.id;
-  const vcId = mt.vice_id || starters.find((p) => p && p.is_vice_captain)?.id;
-  const posEff = mt.pos_efficiency || mt.pos_bars || {};
-  const activeMoves = state.transferMode === "combined"
-    ? (Array.isArray(mt.combined_plan) ? mt.combined_plan : [])
-    : (Array.isArray(mt.pick_one) ? mt.pick_one : (Array.isArray(mt.pick_one_plan) ? mt.pick_one_plan : []));
-  const chip = mt.chip_strategy || {
-    recommended: mt.recommended_chip || "HOLD",
-    reason: mt.chip_advice || "",
-    available: (mt.available_chips || []).map((c) => ({ code: c.label || c.code || c })),
-    used: (mt.used_chips || []).map((u) => ({ code: u.chip || u.code || u, event: u.gw || u.event || "" })),
-  };
-  const leagues = Array.isArray(mt.mini_leagues) ? mt.mini_leagues : [];
-
-  const posBars = ["GKP", "DEF", "MID", "FWD"].map((pos) => {
-    const pct = Number(posEff[pos] ?? 0);
-    return `<div class="pos-bar-row">
-      <div class="pos-bar-meta"><span>${pos} strength</span><strong class="num">${pct}%</strong></div>
-      <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.max(4, pct))}%"></div></div>
-    </div>`;
-  }).join("");
-
-  const transferHtml = activeMoves.length
-    ? activeMoves.filter((mv) => mv && mv.out && mv.in).map((mv) => `<div class="transfer-row">
-        <div><strong>Out:</strong> ${esc(mv.out.name)} (${esc(mv.out.team)}, £${esc(mv.out.cost ?? mv.out.price ?? 0)}m, ${esc(mv.out.xpts)} xPts)</div>
-        <div><strong>In:</strong> ${esc(mv.in.name)} (${esc(mv.in.team)}, £${esc(mv.in.cost ?? mv.in.price ?? 0)}m, ${esc(mv.in.xpts)} xPts)</div>
-        <div class="meta-inline num">Projected gain: +${esc(mv.gain_5gw ?? mv.gain ?? 0)} xPts over 5 GWs</div>
-      </div>`).join("")
-    : `<p class="body-muted">No clear upgrade swap found within current budget and club limits.</p>`;
-
-  const leaguesHtml = leagues.length
-    ? `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>League</th><th class="num">Your rank</th><th class="num">Standings</th></tr></thead>
-        <tbody>${leagues.map((lg) => `<tr>
-          <td><span class="p-name-cell">${esc(lg.name)}</span></td>
-          <td class="num">#${esc(lg.rank ?? lg.entry_rank ?? "-")}</td>
-          <td class="num"><button type="button" class="text-action" onclick="inspectLeague(${Number(lg.id)})">View table</button></td>
-        </tr>`).join("")}</tbody>
-      </table></div>`
-    : `<p class="body-muted">No classic mini-leagues returned for this team.</p>`;
-
-  return `<section class="section-block">
-    <div class="rmt-summary">
-      <div class="grade-box">
-        <span class="meta-inline">Squad grade</span>
-        <div class="grade-letter">${esc(mt.grade || "C")}</div>
-        <strong class="num">${esc(mt.rating ?? mt.squad_rating ?? 0)} / 100</strong>
-        <p class="meta-inline" style="margin-top:6px;">${esc(mt.team_name || "")}</p>
-      </div>
-      <div>
-        <div class="stat-grid-4">
-          <div><span>Projected XI</span><strong class="num">${esc(mt.projected_xi_xpts ?? mt.squad_xpts ?? 0)} xPts</strong></div>
-          <div><span>Optimal XI</span><strong class="num">${esc(mt.optimal_xi_xpts ?? mt.optimal_xpts ?? 0)} xPts</strong></div>
-          <div><span>Sell value</span><strong class="num">£${esc(mt.sell_value ?? 0)}m</strong></div>
-          <div><span>In the bank</span><strong class="num">£${esc(mt.bank ?? 0)}m</strong></div>
-        </div>
-        ${posBars}
-      </div>
-    </div>
-    <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--hairline);">
-      <ul class="body-list">${(Array.isArray(mt.insights) ? mt.insights : []).map((line) => `<li>${esc(line)}</li>`).join("")}</ul>
-    </div>
-  </section>
-
-  <section class="section-block">
-    ${renderPitchBlock(starters, bench, capId, vcId)}
-  </section>
-
-  <section class="section-block">
-    <div class="section-header">
-      <h2>Suggested transfer moves</h2>
-      <div class="segmented-control" role="tablist" aria-label="Transfer plan mode">
-        <button type="button" role="tab" class="seg-tab" aria-selected="${state.transferMode === "combined"}" onclick="setTransferMode('combined')">Combined plan</button>
-        <button type="button" role="tab" class="seg-tab" aria-selected="${state.transferMode === "one"}" onclick="setTransferMode('one')">Single transfer</button>
-      </div>
-    </div>
-    ${transferHtml}
-    ${renderProFeatureLock()}
-  </section>
-
-  <section class="section-block">
-    <div class="section-header">
-      <h2>Chip timing strategy</h2>
-      <span class="meta-inline">Action: <strong style="color:var(--primary-hover);">${esc(chip.recommended || "HOLD")}</strong></span>
-    </div>
-    <p class="body-muted">${esc(chip.reason || "")}</p>
-    <div class="chip-summary">
-      <div><strong>Available chips:</strong> ${(Array.isArray(chip.available) ? chip.available : []).map((c) => esc(c.code || c)).join(", ") || "None"}</div>
-      <div><strong>Used chips:</strong> ${(Array.isArray(chip.used) ? chip.used : []).map((c) => `${esc(c.code || c.chip)} (GW${esc(c.event || c.gw)})`).join(", ") || "None"}</div>
-    </div>
-  </section>
-
-  <section class="section-block">
-    <div class="section-header">
-      <h2>Your classic mini-leagues</h2>
-    </div>
-    ${leaguesHtml}
-    <div id="leagueStandingsBox"></div>
-  </section>`;
-}
-
-async function analyzeMyTeam(teamIdVal) {
-  const inputEl = document.getElementById("teamIdInput");
-  const raw = String(teamIdVal ?? inputEl?.value ?? "").trim();
-  const tid = Number(raw);
-  const box = document.getElementById("myTeamResult");
-
-  if (!Number.isInteger(tid) || tid <= 0) {
-    if (box) {
-      box.innerHTML = `<section class="section-block"><p class="body-muted">Enter a valid numeric FPL Team ID (for example, 123456).</p></section>`;
-    }
-    return;
-  }
-
-  state.teamId = String(tid);
-  writeStore("chipped_team_id", state.teamId);
-
-  if (box) box.innerHTML = `<section class="section-block"><p class="body-muted">Analysing FPL squad #${esc(tid)}...</p></section>`;
-
-  try {
-    const res = await fetch(`/api/my-team/${tid}${authQuery()}`, { credentials: "same-origin", cache: "no-store" });
-    const data = await safeJson(res);
-    if (res.status === 401) {
-      if (box) {
-        box.innerHTML = `<section class="section-block">
-          <p class="body-muted">Sign in with Google to audit your FPL squad, transfer moves, and chip strategy.</p>
-          <button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="openSignInModal(() => analyzeMyTeam(${tid}))">Continue with Google</button>
-        </section>`;
-      }
-      openSignInModal(() => analyzeMyTeam(tid));
-      return;
-    }
-    if (!res.ok || data.ok === false) {
-      if (box) {
-        box.innerHTML = `<section class="section-block">
-          <p class="body-muted">${esc(data.detail || data.error || "Could not load squad.")}</p>
-          ${data.locked ? `<button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="onUnlockPro()"><span>Unlock · KES ${esc(state.priceKes)}</span></button>` : ""}
-        </section>`;
-      }
-      if (data.locked) onUnlockPro();
-      return;
-    }
-    state.myTeam = data;
-    if (box) box.innerHTML = renderMyTeamHtml(data);
-  } catch (_) {
-    if (box) {
-      box.innerHTML = `<section class="section-block"><p class="body-muted">Network error while loading squad #${esc(tid)}.</p></section>`;
-    }
-  }
-}
-
-function setTransferMode(mode) {
-  state.transferMode = mode === "one" ? "one" : "combined";
-  const box = document.getElementById("myTeamResult");
-  if (box && state.myTeam) box.innerHTML = renderMyTeamHtml(state.myTeam);
-}
-
-async function inspectLeague(leagueId) {
-  state.activeLeagueId = leagueId;
-  const box = document.getElementById("leagueStandingsBox");
-  if (!box) return;
-  box.innerHTML = `<p class="body-muted" style="margin-top:14px">Loading standings...</p>`;
-  const tidParam = state.teamId ? `team_id=${encodeURIComponent(state.teamId)}` : "";
-  const baseAuth = authQuery();
-  const qs = baseAuth
-    ? (tidParam ? `${baseAuth}&${tidParam}` : baseAuth)
-    : (tidParam ? `?${tidParam}` : "");
-
-  try {
-    const res = await fetch(`/api/league/${leagueId}${qs}`, { credentials: "same-origin", cache: "no-store" });
-    const data = await safeJson(res);
-    if (!res.ok || data.ok === false) {
-      box.innerHTML = `<div class="lock-row">
-        <span class="lock-row-label">${lockIconSvg()}<span>Full list in Pro</span></span>
-        <button type="button" class="text-action" onclick="onUnlockPro()">Unlock</button>
-      </div>`;
-      return;
-    }
-    const rows = Array.isArray(data.top_entries) ? data.top_entries : [];
-    box.innerHTML = `<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--hairline);">
-      <h3 style="margin-bottom:10px;">${esc(data.name)}</h3>
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th class="num">Rank</th><th>Team</th><th class="col-club">Manager</th><th class="num">GW pts</th><th class="num">Total</th></tr></thead>
-        <tbody>${rows.map((r) => `<tr>
-          <td class="num">${esc(r.rank)}</td>
-          <td>
-            <span class="p-name-cell">${esc(r.team_name)}</span>
-            <span class="p-sub">${esc(r.manager)}</span>
-          </td>
-          <td class="col-club">${esc(r.manager)}</td>
-          <td class="num">${esc(r.event_total)}</td>
-          <td class="num">${esc(r.total)}</td>
-        </tr>`).join("")}</tbody>
-      </table></div>
-    </div>`;
-  } catch (_) {
-    box.innerHTML = `<p class="body-muted" style="margin-top:14px">Could not load standings right now.</p>`;
-  }
-}
-
-/* Auth & Profile Gates */
-function onRateMyTeam() {
-  if (!state.user) {
-    openSignInModal(() => renderView("my-team"));
-    return;
-  }
-  renderView("my-team");
-}
-
-function onUnlockPro() {
-  if (!state.user) {
-    openSignInModal(() => openPayModal());
-    return;
-  }
-  openPayModal();
-}
-
-function renderGoogleSignInButton() {
-  const slot = document.getElementById("googleSignInSlot");
-  const statusEl = document.getElementById("signInStatus");
-  if (!slot) return;
-
-  if (!state.googleClientId) {
-    slot.innerHTML = `<button type="button" class="btn btn-secondary btn-full" onclick="openPayModal()">Continue without Google (M-Pesa only)</button>`;
-    if (statusEl) statusEl.textContent = "Google Sign-In is not configured on this server yet.";
-    return;
-  }
-
-  if (window.google?.accounts?.id) {
-    slot.innerHTML = "";
-    window.google.accounts.id.initialize({
-      client_id: state.googleClientId,
-      callback: handleGoogleCredential,
-    });
-    window.google.accounts.id.renderButton(slot, {
-      theme: getTheme() === "light" ? "outline" : "filled_black",
-      size: "large",
-      width: 340,
-      text: "continue_with",
-    });
+  const user = USER_SESSION;
+  let accountHtml = "";
+  if (user && user.email) {
+    accountHtml = `
+      <button type="button" class="account-pill" onclick="openProfileModal()">
+        ${renderAvatar(user, "account-avatar", "ic ic-16")}
+        <span class="account-pill-name">${esc(user.name || user.email)}</span>
+      </button>`;
   } else {
-    slot.innerHTML = `<p class="body-muted">Loading Google Sign-In...</p>`;
-    setTimeout(renderGoogleSignInButton, 300);
+    accountHtml = `
+      <button type="button" class="btn btn-secondary" onclick="openSignInModal()">
+        ${iconSvg("i-user", "ic ic-16")}
+        <span>Sign in</span>
+      </button>`;
   }
+
+  let statusHtml = "";
+  if (isFreeMode()) {
+    statusHtml = `<span class="status-chip-free">${esc(DASH.free_label || "Free period")}</span>`;
+  } else if (DASH && DASH.is_pro) {
+    statusHtml = `<span class="pro-active-label">Pro active</span>`;
+  } else {
+    statusHtml = `<button type="button" class="btn btn-primary" onclick="onUnlockPro()"><span>Unlock<span class="price-part"> · <span data-price-kes>KES ${esc(priceKes)}</span></span></span></button>`;
+  }
+
+  navActions.innerHTML = `${accountHtml}${statusHtml}`;
 }
 
-async function handleGoogleCredential(response) {
-  const statusEl = document.getElementById("signInStatus");
-  if (statusEl) {
-    statusEl.style.color = "var(--primary-hover)";
-    statusEl.textContent = "Signing you in...";
-  }
-  try {
-    const res = await fetch("/api/auth/google", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        credential: response?.credential || "",
-        phone: state.phone || "",
-        ref_id: state.refId || "",
-        team_id: state.teamId || "",
-      }),
-    });
-    const data = await safeJson(res);
-    if (!res.ok || !data.user) {
-      if (statusEl) {
-        statusEl.style.color = "var(--ink-muted)";
-        statusEl.textContent = data.detail || data.error || "Google sign-in failed. Please try again.";
-      }
-      return;
-    }
-
-    state.user = data.user;
-    if (data.user.phone) {
-      state.phone = data.user.phone;
-      writeStore("chipped_phone", state.phone);
-    }
-    if (data.user.team_id) {
-      state.teamId = String(data.user.team_id);
-      writeStore("chipped_team_id", state.teamId);
-    }
-    if (data.is_pro) state.isPro = true;
-
-    const nextAction = state.postSignInAction;
-    state.postSignInAction = null;
-    closeModals();
-    await loadDashboard();
-    syncChrome();
-
-    if (typeof nextAction === "function") {
-      await nextAction();
-    } else {
-      await renderView(state.view, false);
-    }
-  } catch (_) {
-    if (statusEl) {
-      statusEl.style.color = "var(--ink-muted)";
-      statusEl.textContent = "Network error during Google sign-in.";
-    }
-  }
+function closeModals() {
+  ["signInModal", "profileModal", "payModal", "restoreModal", "playerModal"].forEach((id) => {
+    byId(id)?.classList.remove("open");
+  });
 }
 
-async function saveProfileSettings(ev) {
-  if (ev) ev.preventDefault();
-  const phoneInput = document.getElementById("profilePhoneInput");
-  const teamInput = document.getElementById("profileTeamIdInput");
-  const statusEl = document.getElementById("profileSaveStatus");
-  const phoneVal = (phoneInput?.value || "").trim();
-  const teamVal = (teamInput?.value || "").trim();
-
-  if (statusEl) {
-    statusEl.style.color = "var(--primary-hover)";
-    statusEl.textContent = "Saving profile...";
+function openSignInModal(reason = "account") {
+  closeModals();
+  const titleEl = byId("signInModalTitle");
+  const altEl = byId("authGateSecondary");
+  const status = byId("signInStatus");
+  if (titleEl) {
+    titleEl.textContent =
+      reason === "rate"
+        ? "Sign in to rate your team"
+        : reason === "pro"
+          ? "Sign in to unlock Pro"
+          : "Sign in to Chipped";
   }
+  if (altEl) {
+    altEl.innerHTML =
+      reason === "pro"
+        ? `<button type="button" class="text-action" onclick="closeModals(); openPayModal({ phone: PHONE });">Pay as guest instead</button>`
+        : "";
+  }
+  if (status) status.textContent = "";
+  byId("signInModal")?.classList.add("open");
+  renderGoogleButton();
+}
+
+function openProfileModal() {
+  closeModals();
+  const body = byId("profileModalBody");
+  if (!body) return;
+  const user = USER_SESSION || {};
+
+  body.innerHTML = `
+    <div class="profile-header-card">
+      <div class="profile-identity">
+        ${renderAvatar(user, "profile-avatar-lg", "ic ic-24")}
+        <div>
+          <strong>${esc(user.name || "Chipped Manager")}</strong>
+          <div class="meta-inline">${esc(user.email || "")}</div>
+        </div>
+      </div>
+      <span class="meta-inline">${isProUnlocked() ? "Pro unlocked" : "Standard"}</span>
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="profileTeamIdInput">Saved FPL Team ID</label>
+      <input id="profileTeamIdInput" class="input" type="text" inputmode="numeric" value="${esc(TEAM_ID)}" placeholder="e.g. 1234567" />
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="profilePhoneInput">Linked M-Pesa Number</label>
+      <input id="profilePhoneInput" class="input" type="tel" inputmode="tel" value="${esc(PHONE)}" placeholder="07XX XXX XXX" />
+    </div>
+    <p id="profileSaveStatus" class="status-note" role="status" aria-live="polite"></p>
+    <div class="profile-actions-row">
+      <button type="button" class="btn btn-primary" onclick="saveProfilePreferences()">Save settings</button>
+      <button type="button" class="text-action" onclick="signOutUser()">Sign out</button>
+    </div>`;
+
+  byId("profileModal")?.classList.add("open");
+}
+
+async function saveProfilePreferences() {
+  const newTid = (byId("profileTeamIdInput")?.value || "").trim();
+  const newPhone = (byId("profilePhoneInput")?.value || "").trim();
+  const status = byId("profileSaveStatus");
+
+  TEAM_ID = newTid;
+  PHONE = newPhone;
+  writeStorage("chipped_team_id", TEAM_ID);
+  writeStorage("chipped_phone", PHONE);
 
   try {
-    const res = await fetch("/api/auth/profile", {
+    await fetchJson("/api/auth/preferences", {
       method: "POST",
-      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        phone: phoneVal,
-        team_id: teamVal ? Number(teamVal) : null,
-      }),
+      body: JSON.stringify({ team_id: TEAM_ID, phone: PHONE }),
     });
-    const data = await safeJson(res);
-    if (!res.ok || data.ok === false) {
-      if (statusEl) {
-        statusEl.style.color = "var(--ink-muted)";
-        statusEl.textContent = data.detail || data.error || "Could not save profile.";
-      }
-      return;
-    }
+  } catch (_) {}
 
-    if (data.user) state.user = data.user;
-    state.phone = data.user?.phone || phoneVal;
-    state.teamId = data.user?.team_id ? String(data.user.team_id) : teamVal;
-    writeStore("chipped_phone", state.phone);
-    writeStore("chipped_team_id", state.teamId);
-    if (typeof data.is_pro === "boolean") state.isPro = data.is_pro;
-
-    await loadDashboard();
-    syncChrome();
-    if (statusEl) {
-      statusEl.style.color = "var(--semantic-success)";
-      statusEl.textContent = "Profile saved and synced across your account.";
-    }
-    if (state.view === "account") {
-      await renderView("account", false);
-    }
-  } catch (_) {
-    if (statusEl) {
-      statusEl.style.color = "var(--ink-muted)";
-      statusEl.textContent = "Network error while saving profile.";
-    }
-  }
+  if (status) status.textContent = "Preferences saved.";
+  loadDashboard();
 }
 
 async function signOutUser() {
   try {
-    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    await fetchJson("/api/auth/logout", { method: "POST" });
   } catch (_) {}
-  state.user = null;
-  state.myTeam = null;
-  await loadDashboard();
-  syncChrome();
+  USER_SESSION = null;
   closeModals();
-  if (state.view === "account") {
-    await renderView("hub", true);
-  } else {
-    await renderView(state.view, false);
-  }
+  syncHeaderChrome();
 }
 
-function renderProfileFormHtml() {
-  const u = state.user;
-  if (!u) {
-    return `<p class="body-muted">Sign in with Google to save your M-Pesa number, default FPL Team ID, and cross-device Pro access.</p>
-      <button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="openSignInModal()">Continue with Google</button>`;
-  }
-
-  const proBadge = state.isPro
-    ? `<span class="pro-active-label">GW ${esc(state.gw ?? "")} Pro active</span>`
-    : state.freeMode
-      ? `<span class="status-chip-free">Free this week</span>`
-      : `<button type="button" class="btn btn-primary" onclick="openPayModal()"><span>Unlock · KES ${esc(state.priceKes)}</span></button>`;
-
-  return `<div class="profile-header-card">
-      <div class="profile-identity">
-        ${renderAvatarHtml(u, true)}
-        <div>
-          <h3>${esc(u.name || "Chipped Manager")}</h3>
-          <span class="meta-inline">${esc(u.email || "")}</span>
-        </div>
-      </div>
-      <div>${proBadge}</div>
-    </div>
-
-    <form onsubmit="saveProfileSettings(event)" class="modal-form" style="margin-top:14px;">
-      <div class="field-group">
-        <label for="profilePhoneInput" class="field-label">Linked M-Pesa Number (2547... / 07...)</label>
-        <input id="profilePhoneInput" class="input" type="tel" inputmode="tel" autocomplete="tel" placeholder="07XX XXX XXX" value="${esc(u.phone || state.phone || "")}" />
-      </div>
-      <div class="field-group">
-        <label for="profileTeamIdInput" class="field-label">Default FPL Team ID</label>
-        <input id="profileTeamIdInput" class="input" type="number" inputmode="numeric" placeholder="e.g. 123456" value="${esc(u.team_id || state.teamId || "")}" />
-      </div>
-      <button type="submit" class="btn btn-primary">Save profile</button>
-    </form>
-    <p id="profileSaveStatus" class="status-note" role="status" aria-live="polite"></p>
-
-    <div class="profile-actions-row">
-      <button type="button" class="text-action" onclick="openRestoreModal()">Verify paid M-Pesa number</button>
-      <button type="button" class="btn btn-secondary" onclick="signOutUser()">Sign out</button>
-    </div>`;
-}
-
-async function renderView(viewName, push = true) {
-  const pathMap = {
-    hub: "/",
-    squad: "/squad",
-    captains: "/captains",
-    prices: "/prices",
-    players: "/players",
-    scout: "/scout",
-    fixtures: "/fixtures",
-    "my-team": "/my-team",
-    accuracy: "/accuracy",
-    cup: "/cup",
-    account: "/account",
-    "how-it-works": "/how-it-works",
-    privacy: "/privacy",
-    terms: "/terms",
-    "data-and-methodology": "/data-and-methodology",
-    changelog: "/changelog",
-  };
-  state.view = pathMap[viewName] ? viewName : "hub";
-  if (push && window.location.pathname !== pathMap[state.view]) {
-    try {
-      history.pushState({ view: state.view }, "", pathMap[state.view]);
-    } catch (_) {}
-  }
-  syncChrome();
-
-  const main = document.getElementById("viewContainer");
-  if (!main) return;
-
-  let dash = state.dashboard;
-  if (!dash) {
-    try {
-      dash = await loadDashboard();
-    } catch (err) {
-      main.innerHTML = `<section class="section-block">
-        <h2>Unable to load Gameweek data</h2>
-        <p class="body-muted" style="margin:8px 0 14px;">${esc(err?.message || "Please check your connection and try again.")}</p>
-        <button type="button" class="btn btn-primary" onclick="renderView('${esc(state.view)}', false)">Retry</button>
-      </section>`;
-      return;
+async function loadAuthSession() {
+  try {
+    const res = await fetchJson("/api/auth/me");
+    if (res && res.google_client_id) GOOGLE_CLIENT_ID = res.google_client_id;
+    if (res && res.authenticated && res.user) {
+      USER_SESSION = res.user;
+      if (res.user.team_id && !TEAM_ID) {
+        TEAM_ID = String(res.user.team_id);
+        writeStorage("chipped_team_id", TEAM_ID);
+      }
+      if (res.user.phone && !PHONE) {
+        PHONE = String(res.user.phone);
+        writeStorage("chipped_phone", PHONE);
+      }
     }
-  }
-
-  const sq = dash.squad || {};
-  const capId = sq.captain?.id;
-  const vcId = sq.vice_captain?.id;
-  const bannerHtml = state.view === "hub" ? renderProBanner() : "";
-  const priceMoversFiltered = filterPriceMovers(dash.price_movers || [], state.priceMoverMode);
-  const priceTabsHtml = `<div class="segmented-control" role="tablist" aria-label="Price movers direction">
-    <button type="button" role="tab" class="seg-tab" aria-selected="${state.priceMoverMode === "risers"}" onclick="setPriceMoverMode('risers')">Risers</button>
-    <button type="button" role="tab" class="seg-tab" aria-selected="${state.priceMoverMode === "fallers"}" onclick="setPriceMoverMode('fallers')">Fallers</button>
-  </div>`;
-
-  if (state.view === "hub") {
-    main.innerHTML = `
-      <section class="stage-head">
-        <div>
-          <h1>Gameweek ${esc(dash.gw ?? "--")} optimal XI and projections</h1>
-          <p class="body-muted">Live expected points, captaincy rankings, and squad audit built from official FPL data.</p>
-        </div>
-        <div class="stage-meta">
-          <span class="deadline-readout num">Deadline: <strong id="gwCountdown">Loading...</strong></span>
-          <button type="button" class="btn btn-primary" onclick="onRateMyTeam()">Rate my team</button>
-        </div>
-      </section>
-
-      ${bannerHtml}
-
-      <div class="metrics-strip">
-        <div class="metric-cell">
-          <span class="metric-label">Optimal XI projection</span>
-          <strong class="metric-value accent num">${esc(dash.optimal_xi_xpts ?? 0)} xPts</strong>
-        </div>
-        <div class="metric-cell">
-          <span class="metric-label">Top projected player</span>
-          <strong class="metric-value num">${esc(dash.top_pick?.name || "-")} (${esc(dash.top_pick?.xpts ?? 0)})</strong>
-        </div>
-        <div class="metric-cell">
-          <span class="metric-label">Recommended captain</span>
-          <strong class="metric-value">${esc(sq.captain?.name || "-")}</strong>
-        </div>
-        <div class="metric-cell">
-          <span class="metric-label">Gameweek Pro pass</span>
-          <strong class="metric-value num">KES ${esc(state.priceKes)}</strong>
-        </div>
-      </div>
-
-      <section class="section-block">
-        ${renderPitchBlock(sq.starters || [], sq.bench || [], capId, vcId)}
-        ${renderProFeatureLock()}
-      </section>
-
-      <div class="two-col">
-        <section class="section-block">
-          <div class="section-header">
-            <h2>Low-ownership differentials</h2>
-            <span class="meta-inline">Under 8% owned</span>
-          </div>
-          ${renderPlayerTable(dash.differentials || [], "No differentials match.", 5)}
-          ${renderProFeatureLock()}
-        </section>
-        <section class="section-block">
-          <div class="section-header">
-            <h2>Best value per million</h2>
-            <span class="meta-inline">xPts / £m</span>
-          </div>
-          ${renderPlayerTable(dash.value_picks || [], "No value picks match.", 5)}
-        </section>
-      </div>
-
-      <div class="two-col">
-        <section class="section-block">
-          <div class="section-header">
-            <h2>Most transferred in</h2>
-            <span class="meta-inline">GW ${esc(dash.gw ?? "--")}</span>
-          </div>
-          ${renderPlayerTable(dash.trending_in || [], "No transfers match.", 5)}
-        </section>
-        <section class="section-block">
-          <div class="section-header">
-            <h2>Gameweek price movers</h2>
-            ${priceTabsHtml}
-          </div>
-          ${renderPlayerTable(priceMoversFiltered, "No price movers match.", 5)}
-        </section>
-      </div>
-    `;
-    startCountdown(dash.deadline);
-  } else if (state.view === "squad") {
-    main.innerHTML = `<section class="section-block">${renderPitchBlock(sq.starters || [], sq.bench || [], capId, vcId)}${renderProFeatureLock()}</section>`;
-  } else if (state.view === "captains") {
-    main.innerHTML = `<section class="section-block"><div class="section-header"><h2>Top Gameweek captain picks</h2><span class="meta-inline">2x expected points</span></div>${renderPlayerTable(dash.captain_picks || [], "No captains match.", 5)}${renderProFeatureLock()}</section>`;
-  } else if (state.view === "prices") {
-    main.innerHTML = `<section class="section-block"><div class="section-header"><h2>Gameweek price movers</h2>${priceTabsHtml}</div>${renderPlayerTable(priceMoversFiltered, "No price movers match.", 5)}</section>`;
-  } else if (state.view === "players") {
-    const pool = await loadPlayersPool();
-    const list = pool.length ? pool : (Array.isArray(dash.public_top) ? dash.public_top : []);
-    main.innerHTML = `<section class="section-block"><div class="section-header"><h2>Projected xPts player rankings</h2><span class="meta-inline num">${esc(list.length)} shown</span></div>${renderPlayerTable(list, "No players match.", 5)}${renderProFeatureLock()}</section>`;
-  } else if (state.view === "scout") {
-    main.innerHTML = `<div class="two-col">
-      <section class="section-block"><div class="section-header"><h2>Low-ownership differentials</h2><span class="meta-inline">&lt;8% owned</span></div>${renderPlayerTable(dash.differentials || [], "No differentials match.", 5)}${renderProFeatureLock()}</section>
-      <section class="section-block"><div class="section-header"><h2>Best budget value picks</h2><span class="meta-inline">xPts / £m</span></div>${renderPlayerTable(dash.value_picks || [], "No value picks match.", 5)}</section>
-    </div>`;
-  } else if (state.view === "fixtures") {
-    const fxList = Array.isArray(dash.fixtures) ? dash.fixtures : [];
-    const teamsMap = dash.teams || {};
-    const hasMoreFx = fxList.length > 5;
-    const fxRows = fxList.map((f, idx) => {
-      const homeLabel = f.home_name || f.home || teamsMap[f.team_h]?.name || teamsMap[f.team_h]?.short_name || f.team_h;
-      const awayLabel = f.away_name || f.away || teamsMap[f.team_a]?.name || teamsMap[f.team_a]?.short_name || f.team_a;
-      const hFdr = Math.min(5, Math.max(1, Number(f.home_fdr ?? f.team_h_difficulty ?? 3)));
-      const aFdr = Math.min(5, Math.max(1, Number(f.away_fdr ?? f.team_a_difficulty ?? 3)));
-      const extraAttr = hasMoreFx && idx >= 5 ? ` class="row-extra" hidden` : "";
-      return `<tr${extraAttr}>
-        <td>
-          <span class="p-name-cell">${esc(homeLabel)} vs ${esc(awayLabel)}</span>
-          <span class="p-sub">GW ${esc(f.event ?? dash.gw ?? "")}</span>
-        </td>
-        <td class="col-club">GW ${esc(f.event ?? dash.gw ?? "")}</td>
-        <td class="num"><span class="fdr-mark fdr-${hFdr}">${esc(hFdr)}</span> / <span class="fdr-mark fdr-${aFdr}">${esc(aFdr)}</span></td>
-      </tr>`;
-    }).join("");
-    const fxShowMore = hasMoreFx
-      ? `<button type="button" class="btn btn-secondary table-show-more" onclick="revealTableRows(this)">Show all ${esc(fxList.length)}</button>`
-      : "";
-    main.innerHTML = `<section class="section-block"><div class="section-header"><h2>Upcoming Premier League fixtures</h2></div>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>Fixture</th><th class="col-club">Gameweek</th><th class="num">FDR (H / A)</th></tr></thead><tbody>${fxRows || `<tr><td colspan="3">No fixtures available right now.</td></tr>`}</tbody></table></div>
-      ${fxShowMore}
-    </section>`;
-  } else if (state.view === "my-team") {
-    const savedTid = String(state.user?.team_id || readStore("chipped_team_id", state.teamId || ""));
-    main.innerHTML = `<section class="section-block">
-      <div class="section-header">
-        <h2>Rate my team and transfer planner</h2>
-      </div>
-      <p class="body-muted">Enter your numeric FPL Team ID to grade your squad, compare positional strength, plan transfers, check chip timing, and inspect mini-leagues.</p>
-      <div class="inline-form">
-        <label for="teamIdInput" class="sr-only">FPL Team ID</label>
-        <input id="teamIdInput" class="input" type="number" inputmode="numeric" placeholder="e.g. 123456" value="${esc(savedTid)}" />
-        <button type="button" class="btn btn-primary" onclick="analyzeMyTeam()">Analyse squad</button>
-      </div>
-    </section>
-    <div id="myTeamResult"></div>`;
-    if (savedTid) {
-      await analyzeMyTeam(savedTid);
-    }
-  } else if (state.view === "account") {
-    main.innerHTML = `<section class="section-block">
-      <div class="section-header">
-        <h2>Account &amp; Profile</h2>
-        <span class="meta-inline">Cross-device Pro &amp; FPL Team ID</span>
-      </div>
-      ${renderProfileFormHtml()}
-    </section>`;
-  } else if (state.view === "accuracy") {
-    const acc = await loadAccuracy();
-    const hist = Array.isArray(acc?.history) ? acc.history : [];
-    const hasMoreHist = hist.length > 5;
-    main.innerHTML = `<section class="section-block">
-      <div class="section-header">
-        <h2>Captain pick track record</h2>
-      </div>
-      <p class="body-muted" style="margin-bottom:16px;">Pre-deadline captain projections tracked transparently against settled FPL Gameweek points.</p>
-      <div class="metrics-strip">
-        <div class="metric-cell"><span class="metric-label">Avg actual points</span><strong class="metric-value accent num">${esc(acc?.actual_pts ?? acc?.avg_actual_pts ?? 0)}</strong></div>
-        <div class="metric-cell"><span class="metric-label">Avg predicted xPts</span><strong class="metric-value num">${esc(acc?.predicted_xpts ?? acc?.avg_predicted_xpts ?? 0)}</strong></div>
-        <div class="metric-cell"><span class="metric-label">6+ point returns</span><strong class="metric-value num">${esc(acc?.hits_6plus ?? acc?.hits ?? 0)}</strong></div>
-        <div class="metric-cell"><span class="metric-label">Settled Gameweeks</span><strong class="metric-value num">${esc(acc?.settled_count ?? 0)}</strong></div>
-      </div>
-      <div class="table-wrap" style="margin-top:18px"><table class="data-table">
-        <thead><tr><th>Captain</th><th class="col-club">Gameweek</th><th class="num">xPts</th><th class="num">Actual</th><th class="num">Status</th></tr></thead>
-        <tbody>${hist.map((h, idx) => {
-          const extraAttr = hasMoreHist && idx >= 5 ? ` class="row-extra" hidden` : "";
-          return `<tr${extraAttr}>
-            <td>
-              <span class="p-name-cell">${esc(h.player_name)}</span>
-              <span class="p-sub">GW ${esc(h.gw)}</span>
-            </td>
-            <td class="col-club num">GW ${esc(h.gw)}</td>
-            <td class="num">${esc(h.predicted_xpts)}</td>
-            <td class="num">${h.actual_pts ?? "-"}</td>
-            <td class="num">${h.settled ? `<strong style="color:var(--semantic-success);">Settled</strong>` : "Pending"}</td>
-          </tr>`;
-        }).join("") || `<tr><td colspan="5">No captain picks logged yet.</td></tr>`}</tbody>
-      </table></div>
-      ${hasMoreHist ? `<button type="button" class="btn btn-secondary table-show-more" onclick="revealTableRows(this)">Show all ${esc(hist.length)}</button>` : ""}
-    </section>`;
-  } else if (state.view === "cup") {
-    main.innerHTML = `<section class="section-block">
-      <div class="section-header"><h2>Chipped Pro Cup and mini-leagues</h2></div>
-      <p class="body-muted" style="margin-bottom:14px;">Inspect live classic mini-league standings and weekly Gameweek scores for your squad.</p>
-      <button type="button" class="btn btn-primary" onclick="onRateMyTeam()">Check my mini-leagues</button>
-    </section>`;
-  } else if (state.view === "how-it-works") {
-    main.innerHTML = `<section class="section-block">
-      <div class="section-header"><h2>How Chipped works</h2></div>
-      <ol class="body-list">
-        <li><strong>Live FPL sync and xPts projections:</strong> Pulls player form, fixture difficulty ratings (FDR), and injury availability to rank expected points.</li>
-        <li><strong>Sign in with Google &amp; unlock Gameweek Pro (KES ${esc(state.priceKes)}):</strong> Send an M-Pesa prompt for the active Gameweek and link your pass to your account across devices.</li>
-        <li><strong>Restore anytime:</strong> Paid on another device or cleared your browser? Open Restore paid number in your profile or footer to verify access for the active Gameweek.</li>
-      </ol>
-      <p class="attribution-note">${esc(dash.attribution || "Data sourced from the official Fantasy Premier League API. Independent tool, not affiliated with the Premier League.")}</p>
-    </section>`;
-  } else if (state.view === "privacy") {
-    main.innerHTML = `<section class="section-block">
-      <div class="section-header"><h2>Privacy policy</h2></div>
-      <p class="body-muted">Chipped uses Google Sign-In solely to identify your profile, link your M-Pesa Gameweek Pro pass across devices, and store your optional FPL Team ID. Public FPL Team IDs are queried only to display public squad and league data.</p>
-    </section>`;
-  } else if (state.view === "terms") {
-    main.innerHTML = `<section class="section-block">
-      <div class="section-header"><h2>Terms of use</h2></div>
-      <p class="body-muted">Expected points, squad ratings, and transfer suggestions are statistical estimates built from official FPL data, not guaranteed match outcomes.</p>
-    </section>`;
-  } else if (state.view === "data-and-methodology") {
-    main.innerHTML = `<section class="section-block">
-      <div class="section-header"><h2>Data and methodology</h2></div>
-      <p class="body-muted">Projections combine official FPL expected points, recent form, fixture difficulty multipliers, double-Gameweek adjustments, and fitness availability within a £100.0m 15-player squad budget.</p>
-    </section>`;
-  } else if (state.view === "changelog") {
-    const entries = await loadChangelog();
-    main.innerHTML = `<section class="section-block">
-      <div class="section-header"><h2>Product changelog</h2></div>
-      ${entries.map((e) => `<div class="changelog-entry">
-        <div class="section-header" style="margin-bottom:8px;">
-          <h3>${esc(e.version)} · ${esc(e.title)}</h3>
-          <span class="meta-inline num">${esc(e.date)}</span>
-        </div>
-        <ul class="body-list">${(Array.isArray(e.items) ? e.items : []).map((it) => `<li>${esc(it)}</li>`).join("")}</ul>
-      </div>`).join("")}
-    </section>`;
-  }
+  } catch (_) {}
+  syncHeaderChrome();
 }
 
-function openSignInModal(afterSignIn = null) {
-  state.lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  state.postSignInAction = typeof afterSignIn === "function" ? afterSignIn : null;
-  const m = document.getElementById("signInModal");
-  if (m) m.classList.add("open");
-  const statusEl = document.getElementById("signInStatus");
-  if (statusEl) {
-    statusEl.style.color = "";
-    statusEl.textContent = "";
+function renderGoogleButton() {
+  const slot = byId("googleSignInSlot");
+  const status = byId("signInStatus");
+  if (!slot) return;
+  if (!GOOGLE_CLIENT_ID || !window.google?.accounts?.id) {
+    slot.innerHTML = `<span class="meta-inline">Google Sign-In is unavailable right now. You can still pay as guest or restore with your M-Pesa number below.</span>`;
+    return;
   }
-  renderGoogleSignInButton();
+  window.google.accounts.id.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    callback: async (response) => {
+      if (status) status.textContent = "Signing in...";
+      try {
+        const res = await fetchJson("/api/auth/google", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ credential: response.credential }),
+        });
+        if (!res.ok) {
+          if (status) status.textContent = res.error || "Sign-in failed.";
+          return;
+        }
+        USER_SESSION = res.user;
+        if (res.user?.team_id) {
+          TEAM_ID = String(res.user.team_id);
+          writeStorage("chipped_team_id", TEAM_ID);
+        }
+        if (res.user?.phone) {
+          PHONE = String(res.user.phone);
+          writeStorage("chipped_phone", PHONE);
+        }
+        closeModals();
+        syncHeaderChrome();
+        loadDashboard();
+      } catch (_) {
+        if (status) status.textContent = "Network error during sign-in.";
+      }
+    },
+  });
+  slot.innerHTML = "";
+  window.google.accounts.id.renderButton(slot, {
+    theme: getTheme() === "light" ? "outline" : "filled_black",
+    size: "large",
+    width: Math.min(400, slot.clientWidth || 320),
+  });
 }
 
-function openProfileModal() {
-  state.lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const body = document.getElementById("profileModalBody");
-  if (body) body.innerHTML = renderProfileFormHtml();
-  const m = document.getElementById("profileModal");
-  if (m) m.classList.add("open");
+function openPayModal(opts = {}) {
+  if (isFreeMode() || isProUnlocked()) return;
+  closeModals();
+  const input = byId("payPhone");
+  const status = byId("payStatus");
+  if (input) input.value = opts.phone ?? PHONE ?? "";
+  if (status) status.textContent = "";
+  byId("payModal")?.classList.add("open");
 }
 
-function openPayModal() {
-  state.lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const m = document.getElementById("payModal");
-  if (m) m.classList.add("open");
-  const inp = document.getElementById("payPhone");
-  if (inp) {
-    if (state.phone) inp.value = state.phone;
-    inp.focus();
+function onUnlockPro() {
+  if (isFreeMode() || isProUnlocked()) return;
+  if (!USER_SESSION && GOOGLE_CLIENT_ID) {
+    openSignInModal("pro");
+    return;
   }
-  const statusEl = document.getElementById("payStatus");
-  if (statusEl) {
-    statusEl.style.color = "";
-    statusEl.textContent = `Enter your Safaricom M-Pesa number to receive a KES ${state.priceKes} prompt for GW ${state.gw ?? ""}.`;
-  }
+  openPayModal({ phone: PHONE });
 }
 
 function openRestoreModal() {
-  state.lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const m = document.getElementById("restoreModal");
-  if (m) m.classList.add("open");
-  const inp = document.getElementById("restorePhone");
-  if (inp) {
-    if (state.phone) inp.value = state.phone;
-    inp.focus();
-  }
-  const statusEl = document.getElementById("restoreStatus");
-  if (statusEl) {
-    statusEl.style.color = "";
-    statusEl.textContent = "";
-  }
+  if (isFreeMode() || isProUnlocked()) return;
+  closeModals();
+  const input = byId("restorePhone");
+  const status = byId("restoreStatus");
+  if (input) input.value = PHONE || "";
+  if (status) status.textContent = "";
+  byId("restoreModal")?.classList.add("open");
 }
 
-function closeModals() {
-  if (state.pollTimer) {
-    clearInterval(state.pollTimer);
-    state.pollTimer = null;
-  }
-  document.querySelectorAll(".modal-backdrop").forEach((m) => m.classList.remove("open"));
-  if (state.lastModalTrigger && document.contains(state.lastModalTrigger)) {
-    try {
-      state.lastModalTrigger.focus();
-    } catch (_) {}
-  }
-  state.lastModalTrigger = null;
-}
-
-async function attachPassToSignedInUser() {
-  if (!state.user) return;
-  try {
-    await fetch("/api/pay/attach", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        phone: state.phone || "",
-        ref_id: state.refId || "",
-        gw: state.gw,
-      }),
-    });
-  } catch (_) {}
-}
-
-async function submitStkPush(ev) {
-  if (ev) ev.preventDefault();
-  const phoneEl = document.getElementById("payPhone");
-  const statusEl = document.getElementById("payStatus");
-  const phone = (phoneEl?.value || "").trim();
-  if (statusEl) {
-    statusEl.style.color = "var(--primary-hover)";
-    statusEl.textContent = "Sending M-Pesa prompt to your phone...";
-  }
+async function submitStkPush(event) {
+  if (event) event.preventDefault();
+  const phone = (byId("payPhone")?.value || "").trim();
+  const status = byId("payStatus");
+  if (status) status.textContent = "Sending M-Pesa prompt to your phone...";
 
   try {
-    const res = await fetch("/api/pay/stk-push", {
+    const res = await fetchJson("/api/pay/stk-push", {
       method: "POST",
-      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone, gw: state.gw }),
+      body: JSON.stringify({ phone, gw: DASH ? DASH.gw : null }),
     });
-    const data = await safeJson(res);
-    if (!res.ok || data.ok === false) {
-      if (statusEl) {
-        statusEl.style.color = "var(--ink-muted)";
-        statusEl.textContent = data.detail || data.error || "Could not send M-Pesa prompt.";
-      }
+    if (!res.ok) {
+      if (status) status.textContent = res.error || "Payment initiation failed.";
       return;
     }
+    REF_ID = res.ref_id;
+    PHONE = res.phone || phone;
+    writeStorage("chipped_ref_id", REF_ID);
+    writeStorage("chipped_ref", REF_ID);
+    writeStorage("chipped_phone", PHONE);
+    if (status) status.textContent = res.message || "Check your phone to enter your M-Pesa PIN.";
 
-    state.refId = data.ref_id || "";
-    state.phone = data.phone || phone;
-    writeStore("chipped_ref_id", state.refId);
-    writeStore("chipped_phone", state.phone);
-
-    if (data.status === "paid" || data.paid) {
-      state.isPro = true;
-      state.confirmNotice = data.message || `GW ${state.gw} Pro unlocked for +${state.phone}.`;
-      await attachPassToSignedInUser();
-      if (statusEl) {
-        statusEl.style.color = "var(--semantic-success)";
-        statusEl.textContent = `Confirmed! ${state.confirmNotice}`;
-      }
-      syncChrome();
-      setTimeout(async () => {
+    if (res.paid) {
+      setTimeout(() => {
         closeModals();
-        await loadDashboard();
-        await renderView(state.view, false);
-      }, 1100);
+        loadDashboard();
+      }, 600);
       return;
     }
 
-    if (statusEl) {
-      statusEl.style.color = "var(--primary-hover)";
-      statusEl.textContent = data.message || `M-Pesa prompt sent to +${state.phone}. Enter your PIN on your phone.`;
-    }
-
-    if (state.pollTimer) clearInterval(state.pollTimer);
-    let tries = 0;
-    state.pollTimer = setInterval(async () => {
-      tries += 1;
-      if (statusEl) {
-        statusEl.textContent = `M-Pesa prompt sent to +${state.phone}. Checking payment confirmation (${tries}/24)...`;
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(async () => {
+      const q = PHONE ? `?phone=${encodeURIComponent(PHONE)}` : "";
+      const st = await fetchJson(`/api/pay/status/${encodeURIComponent(REF_ID)}${q}`);
+      if (st.paid) {
+        clearInterval(pollTimer);
+        if (status) status.textContent = "Payment confirmed. Unlocking Pro...";
+        setTimeout(() => {
+          closeModals();
+          loadDashboard();
+        }, 600);
       }
-      try {
-        const sRes = await fetch(`/api/pay/status/${encodeURIComponent(state.refId)}?phone=${encodeURIComponent(state.phone)}`, {
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        const sData = await safeJson(sRes);
-        if (sData.unlocked || sData.paid) {
-          clearInterval(state.pollTimer);
-          state.pollTimer = null;
-          state.isPro = true;
-          state.confirmNotice = `Payment confirmed for +${state.phone}. GW ${state.gw} Pro is now active.`;
-          await attachPassToSignedInUser();
-          if (statusEl) {
-            statusEl.style.color = "var(--semantic-success)";
-            statusEl.textContent = `Payment confirmed! Unlocking GW ${state.gw} Pro...`;
-          }
-          syncChrome();
-          setTimeout(async () => {
-            closeModals();
-            await loadDashboard();
-            await renderView(state.view, false);
-          }, 1000);
-        } else if (tries >= 24) {
-          clearInterval(state.pollTimer);
-          state.pollTimer = null;
-          if (statusEl) {
-            statusEl.style.color = "var(--ink-muted)";
-            statusEl.textContent = "Confirmation timed out. If you entered your M-Pesa PIN, open Restore paid number to verify and unlock.";
-          }
-        }
-      } catch (_) {}
-    }, 3000);
+    }, 3500);
   } catch (_) {
-    if (statusEl) {
-      statusEl.style.color = "var(--ink-muted)";
-      statusEl.textContent = "Network error while sending M-Pesa prompt.";
-    }
+    if (status) status.textContent = "Network error sending STK push.";
   }
 }
 
-async function submitRestorePhone(ev) {
-  if (ev) ev.preventDefault();
-  const phoneEl = document.getElementById("restorePhone");
-  const statusEl = document.getElementById("restoreStatus");
-  const phone = (phoneEl?.value || "").trim();
-  if (statusEl) {
-    statusEl.style.color = "var(--primary-hover)";
-    statusEl.textContent = "Checking M-Pesa payment for active Gameweek...";
-  }
+async function submitRestorePhone(event) {
+  if (event) event.preventDefault();
+  const phone = (byId("restorePhone")?.value || "").trim();
+  const status = byId("restoreStatus");
+  if (status) status.textContent = "Checking payment records...";
 
   try {
-    const res = await fetch("/api/pay/restore-phone", {
+    const res = await fetchJson("/api/pay/restore-phone", {
       method: "POST",
-      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone, gw: state.gw }),
+      body: JSON.stringify({ phone, gw: DASH ? DASH.gw : null }),
     });
-    const data = await safeJson(res);
-    if (!res.ok || (!data.unlocked && !data.paid)) {
-      if (statusEl) {
-        statusEl.style.color = "var(--ink-muted)";
-        statusEl.textContent = data.message || data.detail || data.error || "No active unlock found for this number.";
-      }
+    if (!res.ok || !res.paid) {
+      if (status) status.textContent = res.error || "No active pass found for that number.";
       return;
     }
-
-    state.phone = data.phone || phone;
-    state.refId = data.ref_id || state.refId;
-    state.isPro = true;
-    state.confirmNotice = data.message || `Pro access restored for +${state.phone} (GW ${state.gw}).`;
-    writeStore("chipped_phone", state.phone);
-    if (state.refId) writeStore("chipped_ref_id", state.refId);
-    await attachPassToSignedInUser();
-    if (statusEl) {
-      statusEl.style.color = "var(--semantic-success)";
-      statusEl.textContent = `Confirmed! ${state.confirmNotice}`;
-    }
-    syncChrome();
-    setTimeout(async () => {
+    PHONE = res.phone || phone;
+    writeStorage("chipped_phone", PHONE);
+    if (status) status.textContent = res.message || "Pro restored.";
+    setTimeout(() => {
       closeModals();
-      await loadDashboard();
-      await renderView(state.view, false);
-    }, 900);
+      loadDashboard();
+    }, 600);
   } catch (_) {
-    if (statusEl) {
-      statusEl.style.color = "var(--ink-muted)";
-      statusEl.textContent = "Network error while checking unlock.";
-    }
+    if (status) status.textContent = "Could not verify number right now.";
   }
 }
 
-window.addEventListener("scroll", () => {
-  const topbar = document.getElementById("topbar");
-  const y = window.scrollY;
-  if (topbar) {
-    topbar.classList.toggle("scrolled", y > 8);
+function renderPlayerModalContent(body, p, extra = {}) {
+  const next5 = Array.isArray(extra.next_5_fixtures) ? extra.next_5_fixtures : [];
+  const fixturesHtml = next5.length
+    ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+        ${next5.map((f) => `<span class="fdr-mark ${fdrClass(f.fdr)}" style="width:auto;padding:2px 8px;">GW${esc(f.gw)}: ${esc(f.opp)}</span>`).join("")}
+      </div>`
+    : "";
+
+  const valRatio = p.value_ratio ? ` · Value: <strong>${esc(p.value_ratio)}</strong>` : "";
+  const transfersIn =
+    p.transfers_in !== undefined ? ` · GW Transfers In: <strong>+${Number(p.transfers_in).toLocaleString()}</strong>` : "";
+
+  body.innerHTML = `
+    <p style="display:flex;align-items:center;gap:6px;">
+      ${iconSvg("i-football", "ic ic-16")}
+      <strong>${esc(p.name || "Player")}</strong>
+      <span class="meta-inline">(${esc(p.team || "")} · ${esc(p.pos || "")})</span>
+    </p>
+    <p class="body-muted">Price: <strong>£${Number(p.price || 0).toFixed(1)}m</strong> · Ownership: <strong>${esc(p.selected_by ?? "--")}%</strong> · xPts: <strong>${Number(p.xpts || 0).toFixed(1)}</strong>${valRatio}</p>
+    <p class="meta-inline">Next: <strong>${esc(p.opp || "TBD")}</strong> (FDR ${esc(p.fdr || 3)})${transfersIn}${p.chance < 100 ? ` · Fitness: ${esc(p.chance)}%` : ""}</p>
+    ${p.news ? `<p class="status-note">${esc(p.news)}</p>` : ""}
+    ${fixturesHtml}`;
+}
+
+async function openPlayerModal(playerId) {
+  if (!playerId) return;
+  let modal = byId("playerModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "playerModal";
+    modal.className = "modal-backdrop";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.onclick = (e) => {
+      if (e.target === modal) closeModals();
+    };
+    modal.innerHTML = `
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>Player Projection</h2>
+          <button type="button" class="modal-close" aria-label="Close modal" onclick="closeModals()">✕</button>
+        </div>
+        <div id="playerModalBody"></div>
+      </div>`;
+    document.body.appendChild(modal);
+  }
+  const body = byId("playerModalBody");
+  if (!body) return;
+
+  const cached = findCachedPlayer(playerId);
+  if (cached) {
+    renderPlayerModalContent(body, cached);
+    modal.classList.add("open");
+    return;
   }
 
-  const fab = document.getElementById("themeFab");
-  if (fab) {
-    fab.classList.add("is-scrolling");
-    clearTimeout(state.fabTimer);
-    state.fabTimer = setTimeout(() => fab.classList.remove("is-scrolling"), 600);
-  }
-}, { passive: true });
+  body.innerHTML = `<p class="body-muted">Loading player details...</p>`;
+  modal.classList.add("open");
 
-window.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape") closeModals();
-});
-
-window.addEventListener("popstate", (ev) => {
-  const v = ev.state?.view || "hub";
-  renderView(v, false);
-});
-
-window.addEventListener("pagehide", () => {
-  if (state.pollTimer) {
-    clearInterval(state.pollTimer);
-    state.pollTimer = null;
-  }
-  if (state.countdownTimer) {
-    clearInterval(state.countdownTimer);
-    state.countdownTimer = null;
-  }
-  if (state.fabTimer) {
-    clearTimeout(state.fabTimer);
-    state.fabTimer = null;
-  }
-});
-
-window.addEventListener("DOMContentLoaded", async () => {
-  applyTheme(getTheme());
-  const nav = document.getElementById("navLinks");
-  if (nav) {
-    nav.addEventListener("scroll", updateNavScrollMask, { passive: true });
-    window.addEventListener("resize", updateNavScrollMask, { passive: true });
-    updateNavScrollMask();
-  }
-
-  const p = window.location.pathname;
-  const reverseMap = {
-    "/": "hub",
-    "/squad": "squad",
-    "/captains": "captains",
-    "/prices": "prices",
-    "/players": "players",
-    "/scout": "scout",
-    "/fixtures": "fixtures",
-    "/my-team": "my-team",
-    "/accuracy": "accuracy",
-    "/cup": "cup",
-    "/account": "account",
-    "/how-it-works": "how-it-works",
-    "/privacy": "privacy",
-    "/terms": "terms",
-    "/data-and-methodology": "data-and-methodology",
-    "/changelog": "changelog",
-  };
-  const initialView = reverseMap[p] || "hub";
-  await loadAuthSession();
   try {
-    await loadDashboard();
+    const res = await fetch(`/api/player/${encodeURIComponent(playerId)}${buildAuthQuery()}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      body.innerHTML = `<p class="body-muted">Player summary is currently available from the dashboard lists.</p>`;
+      return;
+    }
+    const data = await res.json();
+    const p = normalizePlayer(data.player || data || {});
+    renderPlayerModalContent(body, p, data);
+  } catch (_) {
+    body.innerHTML = `<p class="body-muted">Could not load player breakdown.</p>`;
+  }
+}
+
+function renderLockRowHtml(label = "Full list in Pro") {
+  if (isProUnlocked()) return "";
+  return `
+    <div class="lock-row">
+      <span class="lock-row-label">
+        ${iconSvg("i-lock", "ic ic-16")}
+        <span>${esc(label)}</span>
+      </span>
+      <button type="button" class="text-action" onclick="onUnlockPro()">Unlock</button>
+    </div>`;
+}
+
+function renderPlayerTableRows(rows, metricHeader = "xPts", metricKey = "xpts") {
+  if (!rows || !rows.length) {
+    return `<tr><td colspan="6" class="meta-inline"><span style="display:inline-flex;align-items:center;gap:6px;">${iconSvg("i-football", "ic ic-16")}<span>No player data available for this filter.</span></span></td></tr>`;
+  }
+  return rows
+    .map((p) => {
+      const locked = Boolean(p.locked) && !isProUnlocked();
+      if (locked) {
+        return `
+          <tr onclick="onUnlockPro()" style="cursor:pointer;">
+            <td>
+              <span class="locked-cell-label">
+                ${iconSvg("i-lock", "ic ic-16")}
+                <span>Pro pick</span>
+              </span>
+              <span class="p-sub">Unlock to reveal</span>
+            </td>
+            <td class="col-club">--</td>
+            <td class="col-pos">--</td>
+            <td class="col-opp">--</td>
+            <td class="num">£${Number(p.price || 0).toFixed(1)}m</td>
+            <td class="num">${p.xpts ? Number(p.xpts).toFixed(1) : "--"}</td>
+          </tr>`;
+      }
+
+      const sub = [p.team, p.pos, p.opp].filter(Boolean).join(" · ");
+      const fdrBadge = p.fdr
+        ? `<span class="fdr-mark ${fdrClass(p.fdr)}" style="margin-left:6px;">${esc(p.fdr)}</span>`
+        : "";
+      const metricVal =
+        metricKey === "transfers_in"
+          ? `+${Number(p.transfers_in || 0).toLocaleString()}`
+          : metricKey === "price_delta"
+            ? `${Number(p.price_delta) > 0 ? "+" : ""}£${Number(p.price_delta || 0).toFixed(1)}m`
+            : metricKey === "selected_by"
+              ? `${esc(p.selected_by ?? "--")}%`
+              : esc(p[metricKey] ?? p.xpts ?? "--");
+
+      return `
+        <tr ${p.id ? `onclick="openPlayerModal(${p.id})" style="cursor:pointer;"` : ""}>
+          <td>
+            <span class="p-name-cell">${esc(p.name || "Player")}</span>
+            <span class="p-sub">${esc(sub)}</span>
+          </td>
+          <td class="col-club">${esc(p.team || "")}</td>
+          <td class="col-pos">${esc(p.pos || "")}</td>
+          <td class="col-opp">${esc(p.opp || "")}${fdrBadge}</td>
+          <td class="num">£${Number(p.price || 0).toFixed(1)}m</td>
+          <td class="num"><strong>${esc(metricVal)}</strong></td>
+        </tr>`;
+    })
+    .join("");
+}
+
+function formatDeadline(iso) {
+  if (!iso) return "--";
+  const target = new Date(iso);
+  if (Number.isNaN(target.getTime())) return "--";
+  const diff = Math.max(0, target.getTime() - Date.now());
+  const d = Math.floor(diff / 86400000);
+  const h = Math.floor((diff % 86400000) / 3600000);
+  const m = Math.floor((diff % 3600000) / 60000);
+  return `${d}d ${String(h).padStart(2, "0")}h ${String(m).padStart(2, "0")}m`;
+}
+
+function renderHubView(container) {
+  const gw = DASH?.gw ?? "--";
+  const priceKes = DASH?.price_kes ?? 20;
+  const xi = DASH?.best_xi?.xi || [];
+  const bench = DASH?.best_xi?.bench || [];
+  const topPick = DASH?.top_pick || DASH?.public_top?.[0];
+  const formation = getFormationLabel(xi);
+
+  const movers = DASH?.price_movers || [];
+  const filteredMovers = movers.filter((m) =>
+    MOVER_MODE === "fallers" ? Number(m.price_delta) < 0 : Number(m.price_delta) >= 0
+  );
+  const activeMovers = (filteredMovers.length ? filteredMovers : movers).slice(0, 5);
+
+  const diffList = DASH?.differentials || [];
+  const shownDiff = DIFF_EXPANDED ? diffList : diffList.slice(0, 5);
+
+  const valueList = DASH?.value_picks || [];
+  const shownValue = VALUE_EXPANDED ? valueList : valueList.slice(0, 5);
+
+  const trendList = DASH?.trending_in || [];
+  const shownTrend = TRENDING_EXPANDED ? trendList : trendList.slice(0, 5);
+
+  const capList = [...xi].sort((a, b) => Number(b.xpts || 0) - Number(a.xpts || 0)).slice(0, 3);
+
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Gameweek ${esc(gw)} optimal XI and expected points</h1>
+        <p class="body-muted">Expected points projections, best formation solver, and squad analyzer.</p>
+      </div>
+      <div class="stage-meta">
+        <span class="deadline-readout">Deadline: <strong class="num">${esc(formatDeadline(DASH?.deadline_time))}</strong></span>
+      </div>
+    </section>
+
+    ${
+      !isProUnlocked()
+        ? `<div class="notice-strip">
+            <p>Unlock Gameweek ${esc(gw)} picks · <strong>KES ${esc(priceKes)}</strong></p>
+            <div class="notice-actions">
+              <button type="button" class="btn btn-primary" onclick="onUnlockPro()">Unlock · KES ${esc(priceKes)}</button>
+            </div>
+          </div>`
+        : ""
+    }
+
+    <section class="metrics-strip" aria-label="Gameweek summary">
+      <div class="metric-cell">
+        <span class="metric-label">Active Gameweek</span>
+        <span class="metric-value">GW ${esc(gw)}</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-label">Best XI Total (2x C)</span>
+        <span class="metric-value accent">${esc(DASH?.best_xi?.total_xpts ?? "--")} xPts</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-label">Top Projected Pick</span>
+        <span class="metric-value">${topPick ? `${esc(topPick.name)} (${esc(topPick.xpts)})` : "--"}</span>
+      </div>
+      <div class="metric-cell">
+        <span class="metric-label">Optimal Formation</span>
+        <span class="metric-value">${esc(formation)}</span>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <div class="section-header">
+        <h2 style="display:inline-flex;align-items:center;gap:8px;">${iconSvg("i-football", "ic")}<span>Optimal Best XI · ${esc(formation)}</span></h2>
+        <div class="notice-actions">
+          <button type="button" class="btn btn-secondary" onclick="copyBestXiSummary()">Copy Best XI</button>
+          <button type="button" class="text-action" onclick="renderView('squad')">Full Squad View →</button>
+        </div>
+      </div>
+      ${renderPitchAndBench(xi, bench, {
+        captainId: DASH?.best_xi?.captain_id,
+        viceId: DASH?.best_xi?.vice_id,
+        formationLabel: formation,
+      })}
+      ${renderLockRowHtml("Full list in Pro")}
+      <p id="hubShareStatus" class="status-note" role="status" aria-live="polite"></p>
+    </section>
+
+    <div class="two-col">
+      <section class="section-block">
+        <div class="section-header">
+          <h2>Captaincy Spotlight</h2>
+          <button type="button" class="text-action" onclick="renderView('captains')">All captains →</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th class="col-club">Club</th>
+                <th class="col-opp">Fixture</th>
+                <th class="num">2x xPts</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${capList
+                .map(
+                  (c) => `
+                  <tr ${!c.locked && c.id ? `onclick="openPlayerModal(${c.id})" style="cursor:pointer;"` : `onclick="onUnlockPro()" style="cursor:pointer;"`}>
+                    <td>
+                      <span class="p-name-cell">${c.locked && !isProUnlocked() ? "Pro pick" : esc(c.name)}</span>
+                      <span class="p-sub">${c.locked && !isProUnlocked() ? "Pro" : `${esc(c.team || "")} · ${esc(c.opp || "")}`}</span>
+                    </td>
+                    <td class="col-club">${c.locked && !isProUnlocked() ? "--" : esc(c.team || "")}</td>
+                    <td class="col-opp">${c.locked && !isProUnlocked() ? "--" : esc(c.opp || "")}</td>
+                    <td class="num"><strong>${(Number(c.xpts || 0) * 2).toFixed(1)}</strong></td>
+                  </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-header">
+          <h2>GW Price Movers</h2>
+          <div class="segmented-control" role="tablist">
+            <button type="button" class="seg-tab" role="tab" aria-selected="${MOVER_MODE === "risers"}" onclick="setMoverMode('risers')">Risers</button>
+            <button type="button" class="seg-tab" role="tab" aria-selected="${MOVER_MODE === "fallers"}" onclick="setMoverMode('fallers')">Fallers</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th class="col-club">Club</th>
+                <th class="col-pos">Pos</th>
+                <th class="col-opp">Fixture</th>
+                <th class="num">Price</th>
+                <th class="num">Change</th>
+              </tr>
+            </thead>
+            <tbody>${renderPlayerTableRows(activeMovers, "Change", "price_delta")}</tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <div class="two-col">
+      <section class="section-block">
+        <div class="section-header">
+          <h2>Differentials (&lt;8% Owned)</h2>
+          <button type="button" class="text-action" onclick="renderView('scout')">Scout hub →</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th class="col-club">Club</th>
+                <th class="col-pos">Pos</th>
+                <th class="col-opp">Fixture</th>
+                <th class="num">Price</th>
+                <th class="num">xPts</th>
+              </tr>
+            </thead>
+            <tbody>${renderPlayerTableRows(shownDiff, "xPts", "xpts")}</tbody>
+          </table>
+        </div>
+        ${
+          diffList.length > 5
+            ? `<button type="button" class="btn btn-secondary table-show-more" onclick="DIFF_EXPANDED = !DIFF_EXPANDED; renderView('hub');">${DIFF_EXPANDED ? "Show less" : `Show all ${diffList.length}`}</button>`
+            : ""
+        }
+        ${renderLockRowHtml("Full list in Pro")}
+      </section>
+
+      <section class="section-block">
+        <div class="section-header">
+          <h2>Best Value (xPts / £m)</h2>
+          <button type="button" class="text-action" onclick="renderView('players')">All players →</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th class="col-club">Club</th>
+                <th class="col-pos">Pos</th>
+                <th class="col-opp">Fixture</th>
+                <th class="num">Price</th>
+                <th class="num">Value</th>
+              </tr>
+            </thead>
+            <tbody>${renderPlayerTableRows(shownValue, "Value", "value_ratio")}</tbody>
+          </table>
+        </div>
+        ${
+          valueList.length > 5
+            ? `<button type="button" class="btn btn-secondary table-show-more" onclick="VALUE_EXPANDED = !VALUE_EXPANDED; renderView('hub');">${VALUE_EXPANDED ? "Show less" : `Show all ${valueList.length}`}</button>`
+            : ""
+        }
+      </section>
+    </div>
+
+    <section class="section-block">
+      <div class="section-header">
+        <h2>Most Transferred In</h2>
+        <span class="meta-inline">Live GW transfer momentum</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Player</th>
+              <th class="col-club">Club</th>
+              <th class="col-pos">Pos</th>
+              <th class="col-opp">Fixture</th>
+              <th class="num">Price</th>
+              <th class="num">Transfers In</th>
+            </tr>
+          </thead>
+          <tbody>${renderPlayerTableRows(shownTrend, "Transfers In", "transfers_in")}</tbody>
+        </table>
+      </div>
+      ${
+        trendList.length > 5
+          ? `<button type="button" class="btn btn-secondary table-show-more" onclick="TRENDING_EXPANDED = !TRENDING_EXPANDED; renderView('hub');">${TRENDING_EXPANDED ? "Show less" : `Show all ${trendList.length}`}</button>`
+          : ""
+      }
+    </section>`;
+}
+
+function setMoverMode(mode) {
+  MOVER_MODE = mode === "fallers" ? "fallers" : "risers";
+  renderView(ACTIVE_ROUTE);
+}
+
+function copyBestXiSummary() {
+  const xi = DASH?.best_xi?.xi || [];
+  const cap = xi.find((p) => (p.is_captain || p.id === DASH?.best_xi?.captain_id) && !p.locked);
+  const text = [
+    `Chipped GW${DASH?.gw || ""} Optimal Best XI (${getFormationLabel(xi)}) — ${DASH?.best_xi?.total_xpts || ""} xPts`,
+    cap ? `Captain (C): ${cap.name} (${cap.xpts} xPts)` : "Unlock full Best XI on Chipped",
+    "chipped.co.ke",
+  ].join("\n");
+
+  const status = byId("hubShareStatus");
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(
+      () => {
+        if (status) status.textContent = "Copied GW Best XI summary to clipboard.";
+      },
+      () => {
+        if (status) status.textContent = text;
+      }
+    );
+  } else if (status) {
+    status.textContent = text;
+  }
+}
+
+function renderSquadView(container) {
+  const xi = DASH?.best_xi?.xi || [];
+  const bench = DASH?.best_xi?.bench || [];
+  const formation = getFormationLabel(xi);
+
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Best XI &amp; Bench · GW ${esc(DASH?.gw ?? "--")}</h1>
+        <p class="body-muted">Optimal 15-man squad built under the £100.0m budget and max 3-per-club constraint.</p>
+      </div>
+      <div class="stage-meta">
+        <span class="deadline-readout">Projected XI: <strong class="num">${esc(DASH?.best_xi?.total_xpts ?? "--")} xPts</strong></span>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <div class="section-header">
+        <h2 style="display:inline-flex;align-items:center;gap:8px;">${iconSvg("i-football", "ic")}<span>Formation · ${esc(formation)}</span></h2>
+        <button type="button" class="btn btn-secondary" onclick="copyBestXiSummary()">Copy Best XI</button>
+      </div>
+      ${renderPitchAndBench(xi, bench, {
+        captainId: DASH?.best_xi?.captain_id,
+        viceId: DASH?.best_xi?.vice_id,
+        formationLabel: formation,
+      })}
+      ${renderLockRowHtml("Full list in Pro")}
+      <p id="hubShareStatus" class="status-note" role="status" aria-live="polite"></p>
+    </section>`;
+}
+
+function renderCaptainsView(container) {
+  const xi = DASH?.best_xi?.xi || [];
+  const candidates = [...xi].sort((a, b) => Number(b.xpts || 0) - Number(a.xpts || 0));
+
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Captaincy Rankings · GW ${esc(DASH?.gw ?? "--")}</h1>
+        <p class="body-muted">Ranked by 2x expected points ceiling and fixture difficulty.</p>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <div class="section-header">
+        <h2>Top Captain Candidates</h2>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Player</th>
+              <th class="col-club">Club</th>
+              <th class="col-pos">Pos</th>
+              <th class="col-opp">Fixture</th>
+              <th class="num">1x xPts</th>
+              <th class="num">2x Captain</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${candidates
+              .map((p) => {
+                const locked = Boolean(p.locked) && !isProUnlocked();
+                if (locked) {
+                  return `
+                    <tr onclick="onUnlockPro()" style="cursor:pointer;">
+                      <td>
+                        <span class="locked-cell-label">
+                          ${iconSvg("i-lock", "ic ic-16")}
+                          <span>Pro pick</span>
+                        </span>
+                        <span class="p-sub">Pro</span>
+                      </td>
+                      <td class="col-club">--</td>
+                      <td class="col-pos">${esc(p.pos || "--")}</td>
+                      <td class="col-opp">--</td>
+                      <td class="num">${Number(p.xpts || 0).toFixed(1)}</td>
+                      <td class="num"><strong>${(Number(p.xpts || 0) * 2).toFixed(1)}</strong></td>
+                    </tr>`;
+                }
+                return `
+                  <tr ${p.id ? `onclick="openPlayerModal(${p.id})" style="cursor:pointer;"` : ""}>
+                    <td>
+                      <span class="p-name-cell">${esc(p.name)}</span>
+                      <span class="p-sub">${esc(p.team || "")} · ${esc(p.opp || "")}</span>
+                    </td>
+                    <td class="col-club">${esc(p.team || "")}</td>
+                    <td class="col-pos">${esc(p.pos || "")}</td>
+                    <td class="col-opp">${esc(p.opp || "")}</td>
+                    <td class="num">${Number(p.xpts || 0).toFixed(1)}</td>
+                    <td class="num"><strong>${(Number(p.xpts || 0) * 2).toFixed(1)}</strong></td>
+                  </tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+      ${renderLockRowHtml("Full list in Pro")}
+    </section>`;
+}
+
+function renderPricesView(container) {
+  const movers = DASH?.price_movers || [];
+  const filtered = movers.filter((m) =>
+    MOVER_MODE === "fallers" ? Number(m.price_delta) < 0 : Number(m.price_delta) >= 0
+  );
+  const rows = filtered.length ? filtered : movers;
+
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Price Changes · GW ${esc(DASH?.gw ?? "--")}</h1>
+        <p class="body-muted">Latest Premier League player risers and fallers.</p>
+      </div>
+      <div class="segmented-control" role="tablist">
+        <button type="button" class="seg-tab" role="tab" aria-selected="${MOVER_MODE === "risers"}" onclick="setMoverMode('risers')">Risers</button>
+        <button type="button" class="seg-tab" role="tab" aria-selected="${MOVER_MODE === "fallers"}" onclick="setMoverMode('fallers')">Fallers</button>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Player</th>
+              <th class="col-club">Club</th>
+              <th class="col-pos">Pos</th>
+              <th class="col-opp">Fixture</th>
+              <th class="num">Price</th>
+              <th class="num">Change</th>
+            </tr>
+          </thead>
+          <tbody>${renderPlayerTableRows(rows, "Change", "price_delta")}</tbody>
+        </table>
+      </div>
+    </section>`;
+}
+
+function renderPlayersView(container) {
+  const all = DASH?.public_top || [];
+  const filtered =
+    PLAYERS_POS_FILTER === "ALL"
+      ? all
+      : all.filter((p) => (p.pos === "GK" ? "GKP" : p.pos) === PLAYERS_POS_FILTER);
+  const shown = PLAYERS_EXPANDED ? filtered : filtered.slice(0, 15);
+
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Player Projections · GW ${esc(DASH?.gw ?? "--")}</h1>
+        <p class="body-muted">Expected points across all Premier League positions.</p>
+      </div>
+      <div class="segmented-control" role="tablist">
+        ${["ALL", "GKP", "DEF", "MID", "FWD"]
+          .map(
+            (pos) =>
+              `<button type="button" class="seg-tab" role="tab" aria-selected="${PLAYERS_POS_FILTER === pos}" onclick="PLAYERS_POS_FILTER='${pos}'; renderView('players');">${pos}</button>`
+          )
+          .join("")}
+      </div>
+    </section>
+
+    <section class="section-block">
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Player</th>
+              <th class="col-club">Club</th>
+              <th class="col-pos">Pos</th>
+              <th class="col-opp">Fixture</th>
+              <th class="num">Price</th>
+              <th class="num">xPts</th>
+            </tr>
+          </thead>
+          <tbody>${renderPlayerTableRows(shown, "xPts", "xpts")}</tbody>
+        </table>
+      </div>
+      ${
+        filtered.length > 15
+          ? `<button type="button" class="btn btn-secondary table-show-more" onclick="PLAYERS_EXPANDED = !PLAYERS_EXPANDED; renderView('players');">${PLAYERS_EXPANDED ? "Show less" : `Show all ${filtered.length}`}</button>`
+          : ""
+      }
+    </section>`;
+}
+
+function renderFixturesView(container) {
+  const fixtures = DASH?.fixtures || [];
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Fixtures &amp; FDR · GW ${esc(DASH?.gw ?? "--")}</h1>
+        <p class="body-muted">Matchup difficulty ratings (1 = easiest, 5 = toughest).</p>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Home</th>
+              <th>Home FDR</th>
+              <th>Away</th>
+              <th>Away FDR</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              fixtures.length
+                ? fixtures
+                    .map((f) => {
+                      const homeCode =
+                        f.home_short && f.home_short !== f.home_name
+                          ? ` <span class="meta-inline">(${esc(f.home_short)})</span>`
+                          : "";
+                      const awayCode =
+                        f.away_short && f.away_short !== f.away_name
+                          ? ` <span class="meta-inline">(${esc(f.away_short)})</span>`
+                          : "";
+                      return `
+                        <tr>
+                          <td><strong>${esc(f.home_name)}</strong>${homeCode}</td>
+                          <td><span class="fdr-mark ${fdrClass(f.home_fdr)}">${esc(f.home_fdr)}</span></td>
+                          <td><strong>${esc(f.away_name)}</strong>${awayCode}</td>
+                          <td><span class="fdr-mark ${fdrClass(f.away_fdr)}">${esc(f.away_fdr)}</span></td>
+                        </tr>`;
+                    })
+                    .join("")
+                : `<tr><td colspan="4" class="meta-inline"><span style="display:inline-flex;align-items:center;gap:6px;">${iconSvg("i-football", "ic ic-16")}<span>No fixtures synced yet.</span></span></td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>`;
+}
+
+function renderScoutView(container) {
+  const diffs = DASH?.differentials || [];
+  const injuries = DASH?.injuries || [];
+
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Scout &amp; Differentials · GW ${esc(DASH?.gw ?? "--")}</h1>
+        <p class="body-muted">High-upside picks under 8% ownership and fitness flags.</p>
+      </div>
+    </section>
+
+    <div class="two-col">
+      <section class="section-block">
+        <div class="section-header">
+          <h2>Top Differentials (&lt;8% Owned)</h2>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th class="col-club">Club</th>
+                <th class="col-pos">Pos</th>
+                <th class="col-opp">Fixture</th>
+                <th class="num">Price</th>
+                <th class="num">xPts</th>
+              </tr>
+            </thead>
+            <tbody>${renderPlayerTableRows(diffs, "xPts", "xpts")}</tbody>
+          </table>
+        </div>
+        ${renderLockRowHtml("Full list in Pro")}
+      </section>
+
+      <section class="section-block">
+        <div class="section-header">
+          <h2>Injury &amp; Fitness Watch</h2>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th class="col-club">Club</th>
+                <th class="num">Chance</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                injuries.length
+                  ? injuries
+                      .map(
+                        (p) => `
+                        <tr>
+                          <td>
+                            <span class="p-name-cell">${esc(p.name)}</span>
+                            <span class="p-sub">${esc(p.team || "")} · ${esc(p.news || "Doubtful")}</span>
+                          </td>
+                          <td class="col-club">${esc(p.team || "")}</td>
+                          <td class="num"><strong>${esc(p.chance)}%</strong></td>
+                          <td class="col-opp meta-inline">${esc(p.news || "Doubtful")}</td>
+                        </tr>`
+                      )
+                      .join("")
+                  : `<tr><td colspan="4" class="meta-inline">No major injury flags reported.</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>`;
+}
+
+function renderMyTeamView(container) {
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Rate My Team &amp; 5-GW Transfer Plan</h1>
+        <p class="body-muted">Enter your public FPL Team ID to grade your squad, optimize captaincy, plan transfers, and check your mini-leagues.</p>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <h2>Load Your FPL Squad</h2>
+      <form class="inline-form" onsubmit="event.preventDefault(); analyzeMyTeam();">
+        <label for="teamIdInput" class="sr-only">FPL Team ID</label>
+        <input id="teamIdInput" class="input" type="text" inputmode="numeric" value="${esc(TEAM_ID)}" placeholder="Enter FPL Team ID (e.g. 1234567)" required />
+        <button type="submit" class="btn btn-primary">Analyze Squad</button>
+      </form>
+      <p id="myTeamStatus" class="status-note" role="status" aria-live="polite"></p>
+    </section>
+
+    <div id="myTeamReportSlot"></div>`;
+
+  if (LAST_TEAM_REPORT) {
+    renderMyTeamReport(LAST_TEAM_REPORT);
+  }
+}
+
+function setTransferPlanMode(mode) {
+  TRANSFER_PLAN_MODE = mode === "pick_one" ? "pick_one" : "combined";
+  if (LAST_TEAM_REPORT) renderMyTeamReport(LAST_TEAM_REPORT);
+}
+
+function renderMyTeamReport(res) {
+  const slot = byId("myTeamReportSlot");
+  if (!slot) return;
+
+  const barMap = {};
+  (res.pos_bars || []).forEach((b) => {
+    barMap[b.pos] = b.efficiency_pct;
+  });
+
+  const barsHtml = ["GKP", "DEF", "MID", "FWD"]
+    .map((pos) => {
+      const pct = barMap[pos] ?? 75;
+      return `
+        <div class="pos-bar-row">
+          <div class="pos-bar-meta"><span>${pos}</span><span class="num">${pct}%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:${pct}%;"></div></div>
+        </div>`;
+    })
+    .join("");
+
+  const activeMoves =
+    TRANSFER_PLAN_MODE === "combined" ? res.combined_plan || [] : res.pick_one_plan || [];
+
+  const movesHtml = activeMoves.length
+    ? activeMoves
+        .map(
+          (m) => `
+          <div class="transfer-row">
+            <div>
+              <strong>${esc(m.out.name)}</strong> (${esc(m.out.team)} · £${Number(m.out.price ?? m.out.cost ?? 0).toFixed(1)}m)
+              → <strong>${esc(m.in.name)}</strong> (${esc(m.in.team)} · £${Number(m.in.price ?? m.in.cost ?? 0).toFixed(1)}m)
+            </div>
+            <div class="meta-inline">
+              +${esc(m.gain_5gw)} xPts over 5 GWs · ${m.hit_cost > 0 ? `-${m.hit_cost} pt hit` : "Free transfer"}
+            </div>
+          </div>`
+        )
+        .join("")
+    : `<p class="body-muted">No urgent upgrade clears the net xPts threshold — rolling your transfer is viable.</p>`;
+
+  const leaguesHtml = (res.mini_leagues || []).length
+    ? (res.mini_leagues || [])
+        .map(
+          (lg) => `
+          <div class="transfer-row" style="flex-direction:row;justify-content:space-between;align-items:center;">
+            <div>
+              <strong>${esc(lg.name)}</strong>
+              <div class="meta-inline">ID: ${esc(lg.id)} · Rank #${esc(lg.rank ?? lg.entry_rank ?? "-")}</div>
+            </div>
+            <button type="button" class="btn btn-secondary" onclick="inspectMiniLeague(${Number(lg.id)})">Inspect</button>
+          </div>`
+        )
+        .join("")
+    : `<p class="body-muted">No classic private mini-leagues detected. Enter any League ID below.</p>`;
+
+  const teamXi = normalizePlayerList(res.xi || res.squad?.starters || []);
+  const teamBench = normalizePlayerList(res.bench || res.squad?.bench || []);
+  const formation = res.formation || getFormationLabel(teamXi);
+
+  slot.innerHTML = `
+    <section class="section-block">
+      <div class="section-header">
+        <h2>${esc(res.team_name)} · ${esc(res.manager)} (GW ${esc(res.gw)})</h2>
+        <button type="button" class="btn btn-secondary" onclick="copyTeamScorecard()">Copy Scorecard</button>
+      </div>
+      <div class="rmt-summary">
+        <div class="grade-box">
+          <span class="metric-label">Squad Grade</span>
+          <div class="grade-letter">${esc(res.grade)}</div>
+          <span class="meta-inline num">${esc(res.squad_rating)} / 100</span>
+        </div>
+        <div>
+          <div class="stat-grid-4">
+            <div><span>Projected Score (XI, 2x C)</span><strong class="num">${esc(res.squad_xpts)} xPts</strong></div>
+            <div><span>Sell Value + Bank</span><strong class="num">£${Number(res.sell_value || 0).toFixed(1)}m (£${Number(res.bank || 0).toFixed(1)}m ITB)</strong></div>
+            <div><span>Recommended Captain</span><strong>${res.recommended_captain ? `${esc(res.recommended_captain.name)} (${esc(res.recommended_captain.xpts)})` : "--"}</strong></div>
+            <div><span>Recommended Chip</span><strong>${esc(res.recommended_chip || "Hold")}</strong></div>
+          </div>
+          ${barsHtml}
+        </div>
+      </div>
+      ${
+        (res.insights || []).length
+          ? `<ul class="body-list" style="margin-top:16px;">${res.insights.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`
+          : ""
+      }
+      <p id="teamScorecardStatus" class="status-note" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="section-block">
+      <div class="section-header">
+        <h2 style="display:inline-flex;align-items:center;gap:8px;">${iconSvg("i-football", "ic")}<span>Your Pitch &amp; Bench · ${esc(formation)}</span></h2>
+      </div>
+      ${renderPitchAndBench(teamXi, teamBench, {
+        captainId: res.captain_id,
+        viceId: res.vice_id,
+        formationLabel: formation,
+      })}
+    </section>
+
+    <section class="section-block">
+      <div class="section-header">
+        <h2>5-Gameweek Transfer Suggestions</h2>
+        <div class="segmented-control" role="tablist">
+          <button type="button" class="seg-tab" role="tab" aria-selected="${TRANSFER_PLAN_MODE === "combined"}" onclick="setTransferPlanMode('combined')">Combined Plan</button>
+          <button type="button" class="seg-tab" role="tab" aria-selected="${TRANSFER_PLAN_MODE === "pick_one"}" onclick="setTransferPlanMode('pick_one')">Pick One</button>
+        </div>
+      </div>
+      ${movesHtml}
+    </section>
+
+    <div class="two-col">
+      <section class="section-block">
+        <h2>Chip Advisor · ${esc(res.recommended_chip || "Hold")}</h2>
+        <p class="body-muted" style="margin-top:8px;">${esc(res.chip_advice || "")}</p>
+        <div class="chip-summary">
+          <div><strong>Available:</strong> ${(res.available_chips || []).length ? res.available_chips.map((c) => esc(typeof c === "string" ? c : c.chip || c.name || "")).join(", ") : "None remaining"}</div>
+          <div><strong>Used:</strong> ${(res.used_chips || []).length ? res.used_chips.map((u) => esc(typeof u === "string" ? u : `${u.chip || u.name || ""}${u.gw ? ` (GW${u.gw})` : ""}`)).join(", ") : "None used yet"}</div>
+        </div>
+      </section>
+
+      <section class="section-block">
+        <h2>Mini-Leagues</h2>
+        ${leaguesHtml}
+        <form class="inline-form" onsubmit="event.preventDefault(); inspectMiniLeague();">
+          <label for="customLeagueIdInput" class="sr-only">Mini-League ID</label>
+          <input id="customLeagueIdInput" class="input" type="text" inputmode="numeric" placeholder="Enter League ID" />
+          <button type="submit" class="btn btn-secondary">Load League</button>
+        </form>
+        <div id="miniLeagueDetail" style="margin-top:12px;"></div>
+      </section>
+    </div>`;
+}
+
+async function analyzeMyTeam() {
+  const tid = (byId("teamIdInput")?.value || TEAM_ID || "").trim();
+  const status = byId("myTeamStatus");
+  if (!tid || !/^\d+$/.test(tid)) {
+    if (status) status.textContent = "Please enter a valid numeric FPL Team ID.";
+    return;
+  }
+  TEAM_ID = tid;
+  writeStorage("chipped_team_id", TEAM_ID);
+  if (status) status.textContent = "Grading your squad, 5-GW transfers, and mini-leagues...";
+
+  try {
+    const res = await fetchJson(`/api/my-team/${encodeURIComponent(tid)}${buildAuthQuery()}`);
+    if (!res.ok) {
+      if (status) {
+        status.textContent =
+          res.error ||
+          res.detail ||
+          "Sign in with Google or unlock Pro to analyze your FPL squad.";
+      }
+      if (res.detail === "Sign in required" || res.auth_required) {
+        openSignInModal("rate");
+      } else if (res.locked && !isFreeMode()) {
+        onUnlockPro();
+      }
+      return;
+    }
+    if (status) status.textContent = "";
+    LAST_TEAM_REPORT = res;
+    renderMyTeamReport(res);
+  } catch (_) {
+    if (status) status.textContent = "Network error loading FPL team.";
+  }
+}
+
+async function inspectMiniLeague(passedId = null) {
+  const lid = String(passedId || byId("customLeagueIdInput")?.value || "").trim();
+  const box = byId("miniLeagueDetail");
+  if (!box || !lid) return;
+  box.innerHTML = `<p class="meta-inline">Loading mini-league standings...</p>`;
+
+  try {
+    const res = await fetchJson(`/api/league/${encodeURIComponent(lid)}${buildAuthQuery({ team_id: TEAM_ID })}`);
+    if (!res.ok) {
+      box.innerHTML = `<p class="status-note">${esc(res.error || res.detail || "Could not load league.")}</p>`;
+      return;
+    }
+    const rows = (res.standings || [])
+      .map(
+        (r) => `
+        <tr>
+          <td class="num">#${esc(r.rank)}</td>
+          <td><strong>${esc(r.entry_name)}</strong> <span class="meta-inline">(${esc(r.player_name)})</span></td>
+          <td class="num">${esc(r.event_total)}</td>
+          <td class="num"><strong>${esc(r.total)}</strong></td>
+        </tr>`
+      )
+      .join("");
+    box.innerHTML = `
+      <p class="meta-inline" style="margin-bottom:8px;"><strong>${esc(res.league_name)}</strong> · Top ${esc(res.sample_size)} shown</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Rank</th><th>Team</th><th class="num">GW</th><th class="num">Total</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  } catch (_) {
+    box.innerHTML = `<p class="status-note">Could not load mini-league standings.</p>`;
+  }
+}
+
+function copyTeamScorecard() {
+  if (!LAST_TEAM_REPORT) return;
+  const r = LAST_TEAM_REPORT;
+  const text = [
+    `Rate My Team — ${r.team_name} (GW${r.gw})`,
+    `Grade ${r.grade} · ${r.squad_rating}/100 (${r.squad_xpts} xPts)`,
+    `Captain: ${r.recommended_captain ? r.recommended_captain.name : "N/A"} | Chip: ${r.recommended_chip}`,
+    "chipped.co.ke",
+  ].join("\n");
+
+  const status = byId("teamScorecardStatus");
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(
+      () => {
+        if (status) status.textContent = "Copied Rate My Team scorecard.";
+      },
+      () => {
+        if (status) status.textContent = text;
+      }
+    );
+  } else if (status) {
+    status.textContent = text;
+  }
+}
+
+async function renderAccuracyView(container) {
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Model Accuracy &amp; Track Record</h1>
+        <p class="body-muted">Logged Gameweek captain recommendations compared against actual FPL returns.</p>
+      </div>
+    </section>
+    <section class="section-block" id="accuracySlot">
+      <p class="body-muted">Loading track record...</p>
+    </section>`;
+
+  try {
+    const data = await fetchJson("/api/accuracy");
+    const slot = byId("accuracySlot");
+    if (!slot) return;
+    const rows = (data.rows || [])
+      .map(
+        (r) => `
+        <tr>
+          <td class="num">GW ${esc(r.gw)}</td>
+          <td><strong>${esc(r.player_name)}</strong></td>
+          <td class="num">${esc(r.predicted_xpts)} xPts</td>
+          <td class="num">${r.actual_points !== null && r.actual_points !== undefined ? `${esc(r.actual_points)} pts` : "Pending"}</td>
+        </tr>`
+      )
+      .join("");
+
+    slot.innerHTML = `
+      <div class="stat-grid-4">
+        <div><span>Settled Gameweeks</span><strong class="num">${esc(data.settled || 0)}</strong></div>
+        <div><span>6+ Raw Points Hit Rate</span><strong class="num">${esc(data.hit_rate || 0)}%</strong></div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>GW</th><th>Top Captain Pick</th><th class="num">Predicted</th><th class="num">Actual</th></tr></thead>
+          <tbody>${rows || `<tr><td colspan="4" class="meta-inline">No settled Gameweeks logged yet.</td></tr>`}</tbody>
+        </table>
+      </div>`;
   } catch (_) {}
-  await renderView(initialView, false);
+}
+
+function renderGuideView(container) {
+  const priceKes = DASH?.price_kes ?? 20;
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>How Chipped Works</h1>
+        <p class="body-muted">Expected points modeling, Best XI optimization, and M-Pesa Gameweek Pro access.</p>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <h2>Expected Points (xPts) Engine</h2>
+      <ul class="body-list" style="margin-top:12px;">
+        <li><strong>Minutes &amp; Role Baseline:</strong> Weights recent starts, appearance probability, and FPL injury/suspension flags.</li>
+        <li><strong>Underlying Threat &amp; Creativity:</strong> Combines expected goals (xG), expected assists (xA), ICT index, and bonus point potential.</li>
+        <li><strong>Fixture Difficulty Adjustment:</strong> Scales attacking and clean-sheet probabilities using home/away strength and official FDR ratings.</li>
+        <li><strong>Best XI Solver:</strong> Evaluates valid FPL formations (3-4-3, 3-5-2, 4-3-3, 4-4-2, 4-5-1, 5-3-2, 5-4-1) within £100.0m and max 3 players per club.</li>
+      </ul>
+      <p class="attribution-note">Gameweek Pro unlocks full Best XI picks, differentials, captain rankings, and Rate My Team transfer plans for <strong>KES ${esc(priceKes)}</strong> via M-Pesa.</p>
+    </section>`;
+}
+
+async function renderChangelogView(container) {
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Changelog</h1>
+        <p class="body-muted">Recent updates to Chipped FPL models and features.</p>
+      </div>
+    </section>
+    <section class="section-block" id="changelogSlot">
+      <p class="body-muted">Loading changelog...</p>
+    </section>`;
+
+  try {
+    const data = await fetchJson("/api/changelog");
+    const slot = byId("changelogSlot");
+    if (!slot) return;
+    slot.innerHTML = (data.entries || [])
+      .map(
+        (e) => `
+        <div class="changelog-entry">
+          <div class="section-header">
+            <h3>${esc(e.version)} — ${esc(e.title)}</h3>
+            <span class="meta-inline">${esc(e.date)}</span>
+          </div>
+          <ul class="body-list">${(e.items || []).map((item) => `<li>${esc(item)}</li>`).join("")}</ul>
+        </div>`
+      )
+      .join("") || `<p class="body-muted">No changelog entries available.</p>`;
+  } catch (_) {}
+}
+
+function renderPrivacyView(container) {
+  container.innerHTML = `
+    <section class="stage-head">
+      <div>
+        <h1>Privacy &amp; Data</h1>
+        <p class="body-muted">Minimal data storage for Gameweek passes and saved FPL preferences.</p>
+      </div>
+    </section>
+    <section class="section-block">
+      <ul class="body-list">
+        <li><strong>M-Pesa Verification:</strong> Your phone number and payment reference are used solely to verify your Gameweek Pro pass and restore access across sessions.</li>
+        <li><strong>Public FPL Data:</strong> Entering your FPL Team ID reads publicly available squad and mini-league standings from the official Fantasy Premier League API.</li>
+        <li><strong>Optional Google Sign-In:</strong> Used only to sync your saved Team ID and M-Pesa pass across devices.</li>
+      </ul>
+    </section>`;
+}
+
+function updateNavOverflowMasks() {
+  const nav = byId("navLinks");
+  if (!nav) return;
+  const maxScroll = nav.scrollWidth - nav.clientWidth;
+  nav.classList.toggle("no-overflow", maxScroll <= 2);
+  nav.classList.toggle("scrolled-start", nav.scrollLeft > 4);
+  nav.classList.toggle("at-end", maxScroll > 2 && nav.scrollLeft >= maxScroll - 4);
+}
+
+function renderView(routeName, pushHistory = true) {
+  const route = ROUTES[routeName] ? routeName : "hub";
+  ACTIVE_ROUTE = route;
+
+  if (pushHistory) {
+    const nextPath = ROUTES[route];
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({ route }, "", nextPath);
+    }
+  }
+
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    const isMatch = btn.getAttribute("data-route") === route;
+    btn.classList.toggle("active", isMatch);
+    if (isMatch) {
+      btn.scrollIntoView({ behavior: "auto", inline: "center", block: "nearest" });
+    }
+  });
+
+  updateNavOverflowMasks();
+
+  const container = byId("viewContainer");
+  if (!container) return;
+
+  if (route === "hub") renderHubView(container);
+  else if (route === "squad") renderSquadView(container);
+  else if (route === "captains") renderCaptainsView(container);
+  else if (route === "prices") renderPricesView(container);
+  else if (route === "players") renderPlayersView(container);
+  else if (route === "fixtures") renderFixturesView(container);
+  else if (route === "my-team") renderMyTeamView(container);
+  else if (route === "scout") renderScoutView(container);
+  else if (route === "accuracy") renderAccuracyView(container);
+  else if (route === "how-it-works") renderGuideView(container);
+  else if (route === "changelog") renderChangelogView(container);
+  else if (route === "privacy") renderPrivacyView(container);
+
+  if (pushHistory) {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }
+}
+
+async function loadDashboard() {
+  try {
+    const raw = await fetchJson(`/api/dashboard${buildAuthQuery()}`);
+    DASH = normalizeDashboard(raw);
+  } catch (_) {
+    syncHeaderChrome();
+    return;
+  }
+
+  syncHeaderChrome();
+  renderView(ACTIVE_ROUTE, false);
+}
+
+window.addEventListener(
+  "scroll",
+  () => {
+    const topbar = byId("topbar");
+    if (topbar) topbar.classList.toggle("scrolled", window.scrollY > 8);
+
+    const fab = byId("themeFab");
+    if (fab) {
+      fab.classList.add("is-scrolling");
+      clearTimeout(fabTimer);
+      fabTimer = setTimeout(() => fab.classList.remove("is-scrolling"), 600);
+    }
+  },
+  { passive: true }
+);
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeModals();
+});
+
+window.addEventListener("popstate", () => {
+  const route = PATH_TO_ROUTE[window.location.pathname] || "hub";
+  renderView(route, false);
+});
+
+document.addEventListener("DOMContentLoaded", () => {
+  applyTheme(getTheme(), false);
+
+  const nav = byId("navLinks");
+  if (nav) {
+    nav.addEventListener("scroll", updateNavOverflowMasks, { passive: true });
+    window.addEventListener("resize", updateNavOverflowMasks, { passive: true });
+    updateNavOverflowMasks();
+  }
+
+  const initialRoute = PATH_TO_ROUTE[window.location.pathname] || "hub";
+  renderView(initialRoute, false);
+  loadAuthSession();
+  loadDashboard();
 });
