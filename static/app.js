@@ -62,6 +62,14 @@ const CLUB_KITS = {
 
 const GK_KIT = { primary: "#14B8A6", secondary: "#0F766E", trim: "#FDE047", pattern: "solid" };
 
+const CHIP_DISPLAY_NAMES = {
+  wildcard: "Wildcard",
+  bboost: "Bench Boost",
+  "3xc": "Triple Captain",
+  freehit: "Free Hit",
+  manager: "Assistant Manager",
+};
+
 function readStorage(key, fallback = "") {
   try {
     const val = window.localStorage.getItem(key);
@@ -1557,22 +1565,13 @@ function setTransferPlanMode(mode) {
   if (LAST_TEAM_REPORT) renderMyTeamReport(LAST_TEAM_REPORT);
 }
 
-function extractChipList(source, keys = []) {
-  for (const key of keys) {
-    const parts = key.split(".");
-    let cur = source;
-    for (const part of parts) {
-      cur = cur && typeof cur === "object" ? cur[part] : undefined;
-    }
-    if (Array.isArray(cur)) return cur;
-  }
-  return [];
-}
-
-function formatChipEntry(c) {
+function formatChipLabel(c) {
   if (!c) return "";
-  if (typeof c === "string") return c;
-  const name =
+  if (typeof c === "string") {
+    const key = c.trim().toLowerCase();
+    return CHIP_DISPLAY_NAMES[key] || c.trim();
+  }
+  const rawName =
     c.chip ||
     c.name ||
     c.chip_name ||
@@ -1580,9 +1579,64 @@ function formatChipEntry(c) {
     c.label ||
     c.code ||
     "";
+  const key = String(rawName).trim().toLowerCase();
+  const pretty = CHIP_DISPLAY_NAMES[key] || String(rawName).trim();
   const gw = c.gw ?? c.event ?? c.gameweek ?? null;
-  if (!name) return "";
-  return gw ? `${name} (GW${gw})` : String(name);
+  if (!pretty) return "";
+  return gw ? `${pretty} (GW${gw})` : pretty;
+}
+
+function extractChipsData(res) {
+  if (!res || typeof res !== "object") {
+    return { available: [], used: [] };
+  }
+
+  // Case 1: Explicit arrays on root or inside chip_advisor / chips
+  const availPaths = [
+    res.available_chips,
+    res.chips_available,
+    res.remaining_chips,
+    res.chips?.available,
+    res.chips?.remaining,
+    res.chip_advisor?.available_chips,
+    res.chip_advisor?.available,
+  ];
+  const usedPaths = [
+    res.used_chips,
+    res.chips_used,
+    res.played_chips,
+    res.chips?.used,
+    res.chips?.played,
+    res.chip_advisor?.used_chips,
+    res.chip_advisor?.used,
+  ];
+
+  let availArr = availPaths.find((x) => Array.isArray(x)) || null;
+  let usedArr = usedPaths.find((x) => Array.isArray(x)) || null;
+
+  // Case 2: Raw FPL history `chips` array: [{ name: "wildcard", event: 6 }, ...]
+  if (!usedArr && Array.isArray(res.chips)) {
+    usedArr = res.chips;
+    if (!availArr) {
+      const usedSet = new Set(res.chips.map((c) => String(c.name || c.chip || "").toLowerCase()));
+      const allBase = ["wildcard", "bboost", "3xc", "freehit"];
+      availArr = allBase.filter((code) => !usedSet.has(code));
+    }
+  }
+
+  // Case 3: Object map e.g. { wildcard: true, bboost: false }
+  if (!availArr && res.chips && typeof res.chips === "object" && !Array.isArray(res.chips)) {
+    const entries = Object.entries(res.chips);
+    if (entries.some(([, v]) => typeof v === "boolean")) {
+      availArr = entries.filter(([, v]) => v === true).map(([k]) => k);
+      usedArr = entries.filter(([, v]) => v === false).map(([k]) => k);
+    }
+  }
+
+  return {
+    available: (availArr || []).map(formatChipLabel).filter(Boolean),
+    used: (usedArr || []).map(formatChipLabel).filter(Boolean),
+  };
 }
 
 function renderMyTeamReport(res) {
@@ -1675,28 +1729,7 @@ function renderMyTeamReport(res) {
     res.chip_advisor?.summary ||
     "";
 
-  const availableChipsRaw = extractChipList(res, [
-    "available_chips",
-    "chips_available",
-    "remaining_chips",
-    "chips.available",
-    "chips.remaining",
-    "chip_advisor.available_chips",
-    "chip_advisor.available",
-  ]);
-  const usedChipsRaw = extractChipList(res, [
-    "used_chips",
-    "chips_used",
-    "played_chips",
-    "chips.used",
-    "chips.played",
-    "chip_advisor.used_chips",
-    "chip_advisor.used",
-  ]);
-
-  const availableLabels = availableChipsRaw.map(formatChipEntry).filter(Boolean);
-  const usedLabels = usedChipsRaw.map(formatChipEntry).filter(Boolean);
-
+  const chipsData = extractChipsData(res);
   const sellVal = res.sell_value ?? res.squad_value ?? res.team_value ?? 0;
   const bankVal = res.bank ?? res.in_the_bank ?? 0;
 
@@ -1755,10 +1788,10 @@ function renderMyTeamReport(res) {
     <div class="two-col">
       <section class="section-block">
         <h2>Chip Advisor · ${esc(recChip)}</h2>
-        <p class="body-muted" style="margin-top:8px;">${esc(chipAdviceText)}</p>
+        ${chipAdviceText ? `<p class="body-muted" style="margin-top:8px;">${esc(chipAdviceText)}</p>` : ""}
         <div class="chip-summary">
-          <div><strong>Available:</strong> ${availableLabels.length ? availableLabels.map(esc).join(", ") : "None remaining"}</div>
-          <div><strong>Used:</strong> ${usedLabels.length ? usedLabels.map(esc).join(", ") : "None used yet"}</div>
+          <div><strong>Available:</strong> ${chipsData.available.length ? chipsData.available.map(esc).join(", ") : "None remaining"}</div>
+          <div><strong>Used:</strong> ${chipsData.used.length ? chipsData.used.map(esc).join(", ") : "None used yet"}</div>
         </div>
       </section>
 
@@ -1819,19 +1852,65 @@ async function analyzeMyTeam() {
 }
 
 function extractLeagueStandings(res) {
-  const candidates = [
-    res?.standings,
-    res?.standings?.results,
-    res?.standings?.entries,
-    res?.league?.standings?.results,
-    res?.data?.standings?.results,
-    res?.rows,
-    res?.entries,
-    res?.top_standings,
+  if (!res || typeof res !== "object") return [];
+  if (Array.isArray(res)) return res;
+
+  const directKeys = [
+    "standings",
+    "results",
+    "rows",
+    "entries",
+    "top_standings",
+    "top_entries",
+    "top_50",
+    "managers",
+    "teams",
+    "leaderboard",
+    "league_entries",
   ];
-  for (const c of candidates) {
-    if (Array.isArray(c)) return c;
+  for (const key of directKeys) {
+    if (Array.isArray(res[key])) return res[key];
+    if (res[key] && typeof res[key] === "object") {
+      for (const sub of ["results", "entries", "rows", "standings", "items", "data"]) {
+        if (Array.isArray(res[key][sub])) return res[key][sub];
+      }
+    }
   }
+
+  // Deep scan up to 3 levels for any array of standing objects
+  const queue = [res];
+  let depth = 0;
+  while (queue.length && depth < 3) {
+    const nextQueue = [];
+    for (const obj of queue) {
+      if (!obj || typeof obj !== "object") continue;
+      for (const val of Object.values(obj)) {
+        if (
+          Array.isArray(val) &&
+          val.length > 0 &&
+          val[0] &&
+          typeof val[0] === "object" &&
+          ("rank" in val[0] ||
+            "entry_rank" in val[0] ||
+            "entry_name" in val[0] ||
+            "team_name" in val[0] ||
+            "total" in val[0] ||
+            "points" in val[0] ||
+            "player_name" in val[0] ||
+            "manager" in val[0])
+        ) {
+          return val;
+        }
+        if (val && typeof val === "object" && !Array.isArray(val)) {
+          nextQueue.push(val);
+        }
+      }
+    }
+    queue.length = 0;
+    queue.push(...nextQueue);
+    depth += 1;
+  }
+
   return [];
 }
 
@@ -1859,7 +1938,7 @@ async function inspectMiniLeague(passedId = null) {
     const rows = standingsRaw
       .map((r, idx) => {
         const rankVal = r.rank ?? r.entry_rank ?? r.last_rank ?? idx + 1;
-        const teamVal = r.entry_name || r.team_name || r.name || r.entry || "Team";
+        const teamVal = r.entry_name || r.team_name || r.team || r.name || r.entry || "Team";
         const mgrVal = r.player_name || r.manager || r.manager_name || "";
         const gwVal = r.event_total ?? r.gw_points ?? r.gw ?? r.event ?? "-";
         const totVal = r.total ?? r.total_points ?? r.points ?? "-";
@@ -1873,12 +1952,17 @@ async function inspectMiniLeague(passedId = null) {
       })
       .join("");
 
+    const debugNote =
+      !rows && res && typeof res === "object"
+        ? ` (keys: ${Object.keys(res).join(", ")})`
+        : "";
+
     box.innerHTML = `
       <p class="meta-inline" style="margin-bottom:8px;"><strong>${esc(leagueName)}</strong> · Top ${esc(sampleSize)} shown</p>
       <div class="table-wrap">
         <table class="data-table">
           <thead><tr><th>Rank</th><th>Team</th><th class="num">GW</th><th class="num">Total</th></tr></thead>
-          <tbody>${rows || `<tr><td colspan="4" class="meta-inline">No standings returned.</td></tr>`}</tbody>
+          <tbody>${rows || `<tr><td colspan="4" class="meta-inline">No standings returned.${esc(debugNote)}</td></tr>`}</tbody>
         </table>
       </div>`;
   } catch (_) {
